@@ -14,6 +14,8 @@ def translate_progress(message, message_args=None):
 
 # 服务器状态与控制
 SERVER_MESSAGES = {
+    'Server setup failed': '服务器设置失败',
+    'Server operation failed': '服务器操作失败',
     'Idle': '空闲',
     'Starting': '启动中',
     'Processing': '处理中',
@@ -76,7 +78,13 @@ INSTALLATION_MESSAGES = {
 
 # 服务器目录迁移
 MIGRATION_MESSAGES = {
-    'Migrate Storage': '迁移存储',
+    'Clear Folder': '清空文件夹',
+    'Delete Folder': '删除文件夹',
+    'Stop the server and permanently delete this folder?': '停止服务器并永久删除以下文件夹？',
+    'All files, including the environment, models and jobs, will be deleted.': '将删除全部文件，包括运行环境、模型和任务文件。',
+    'Deleting Server folder': '正在删除服务器文件夹',
+    'Server folder deleted': '服务器文件夹已删除',
+    'Move Folder': '迁移文件夹',
     'Migrating Folder': '文件夹迁移中',
     'Stopping Server': '服务器停止中',
     'Migrating Server files': '服务器文件迁移中',

@@ -73,8 +73,8 @@ def resolved_packages(environment):
     return [*BASE_PACKAGES, *environment["packages"], *selected]
 
 
-def environment_python(storage_root):
-    directory = Path(storage_root) / ".venv"
+def environment_python(root):
+    directory = Path(root) / ".venv"
     if os.name == "nt":
         return directory / "Scripts" / "python.exe"
     return directory / "bin" / "python"

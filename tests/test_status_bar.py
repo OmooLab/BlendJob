@@ -30,6 +30,24 @@ def layout():
     return result
 
 
+def test_status_bar_custom_width(blender):
+    from blendjob import JobRuntime
+
+    runtime = JobRuntime("test", server=__file__, environment={"python": "3.12"}, config={"progress_width": 12.5})
+    runtime._status_bar_item = lambda: SimpleNamespace(progress=.5, text="Preparing")
+    bar = layout()
+    runtime._status_bar_draw(SimpleNamespace(layout=bar), None)
+    assert bar.ui_units_x == 12.5
+
+
+@pytest.mark.parametrize("width", [0, -1, float("inf"), float("nan")])
+def test_invalid_progress_width(width):
+    from blendjob import JobRuntime
+
+    with pytest.raises(ValueError, match="progress_width"):
+        JobRuntime("test", server=__file__, environment={"python": "3.12"}, config={"progress_width": width})
+
+
 def test_status_bar_follows_first_running_job(job_runtime, blender):
     runtime = job_runtime
     queued = runtime.submit("work")
@@ -42,6 +60,7 @@ def test_status_bar_follows_first_running_job(job_runtime, blender):
     bar = layout()
     runtime._status_bar_draw(SimpleNamespace(layout=bar), None)
     bar.progress.assert_called_once_with(factor=.4, type="BAR", text="处理中 3")
+    assert bar.ui_units_x == 15
     assert bar.operator.return_value.job_id == first.id
 
     first.cancel()
@@ -81,6 +100,27 @@ def test_register_unregister_owns_one_header_callback(job_runtime, blender, monk
     runtime.unregister()
 
 
+def test_runtime_reuses_timer_callbacks_by_identity(job_runtime, blender, monkeypatch):
+    bpy, _, _ = blender
+    runtime = job_runtime
+    monkeypatch.setattr(runtime, "operator_classes", lambda: ())
+    active = {}
+    timers = bpy.app.timers
+    timers.is_registered = lambda callback: id(callback) in active
+    timers.register = lambda callback, **kw: active.update({id(callback): callback})
+    timers.unregister = lambda callback: active.pop(id(callback))
+    del runtime.enable, runtime.redraw_ui
+    runtime.register()
+    runtime.enable()
+    job = runtime.submit("work")
+    runtime._tick()
+    job.progress = 0.5
+    runtime.redraw_ui()
+    assert len(active) == 2
+    runtime.unregister()
+    assert not active
+
+
 def test_refresh_supports_any_editor_and_defers_global_header(job_runtime, blender):
     runtime = job_runtime
     bpy, _draws, timers = blender
@@ -111,7 +151,7 @@ def test_native_blender_header_registration(tmp_path, monkeypatch):
     from blendjob import JobRuntime
     entry = tmp_path / "server.py"
     entry.touch()
-    runtime = JobRuntime("statusbar_smoke", server=f"{entry}:server", storage_root=tmp_path, environment={"python": "3.12"})
+    runtime = JobRuntime("statusbar_smoke", server=f"{entry}:server", root=tmp_path, environment={"python": "3.12"})
     # The bpy package has no interactive event loop; exercise the header lifecycle.
     monkeypatch.setattr(runtime, "enable", Mock())
     try:

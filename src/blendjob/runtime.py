@@ -1,6 +1,7 @@
 import json
 import logging
 import sys
+import textwrap
 from pathlib import Path
 
 from .configuration import ServerConfiguration
@@ -12,6 +13,30 @@ from .jobs import Job, BUILTIN_OPERATIONS, TERMINAL_STATES, validate_job_name
 from .result import JobResult
 
 
+def report_failure(title, name, error):
+    """Report an unhandled failure without requiring a Blender UI."""
+    logger = logging.getLogger(__name__)
+    logger.error("%s: %s", name, error or title)
+    try:
+        import bpy
+    except ModuleNotFoundError:
+        return
+    if bpy.app.background:
+        return
+
+    def draw(menu, _context):
+        for line in message.splitlines():
+            for part in textwrap.wrap(line, width=72):
+                menu.layout.label(text=part, translate=False)
+
+    try:
+        translate = bpy.app.translations.pgettext_iface
+        message = translate(error) if error else name
+        bpy.context.window_manager.popup_menu(draw, title=translate(title), icon="ERROR")
+    except Exception:
+        logger.exception("Could not display failure for %s", name)
+
+
 class JobRuntime:
     """Own one add-on's Storage Root, Environment, Server and Blender UI."""
 
@@ -21,8 +46,9 @@ class JobRuntime:
         *,
         environment,
         server=None,
-        storage_root=None,
+        root=None,
         post_setup=None,
+        config=None,
     ):
         if (not isinstance(namespace, str) or not namespace.isascii()
                 or not namespace.isidentifier() or namespace != namespace.lower()):
@@ -34,10 +60,15 @@ class JobRuntime:
         if ":" not in entrypoint[len(Path(entrypoint).drive):]:
             entrypoint += ":server"
         self._config = ServerConfiguration(entrypoint, environment, entrypoint_root=caller_root)
-        self.storage_root_setting = Path.home() / f".{namespace}" if storage_root is None else storage_root
+        self.root_setting = Path.home() / f".{namespace}" if root is None else root
         if post_setup is not None and not callable(post_setup):
             raise TypeError("post_setup must be callable")
         self.post_setup = post_setup
+        self.config = {"progress_width": 15}
+        if config is not None:
+            self.config.update(config)
+        if not 0 < self.config["progress_width"] < float("inf"):
+            raise ValueError("progress_width must be positive and finite")
         self._translation_key = f"{__package__}.{self.namespace}"
         self.jobs = []
         self._operation = None
@@ -46,12 +77,15 @@ class JobRuntime:
         self._operator_classes = None
         self._registered = False
         self._status_bar_state = None
+        # Blender identifies timers by callable identity. Keep each bound method alive.
+        self._poll_timer = self._poll_server
+        self._status_bar_timer = self._redraw_status_bars
 
         def draw_status_bar(header, _context):
             item = self._status_bar_item()
             if item is not None:
                 row = header.layout.row(align=True)
-                row.ui_units_x = 20
+                row.ui_units_x = self.config["progress_width"]
                 if isinstance(item, Job):
                     self._draw_job(row, item)
                 else:
@@ -106,7 +140,7 @@ class JobRuntime:
     def setup(self, target=None, *, mirror=False, online=True, on_done=None):
         if target is not None and not str(target).strip():
             raise ValueError("Choose a storage target")
-        target = self.storage_root() if target is None else Path(target).expanduser().resolve()
+        target = self.root() if target is None else Path(target).expanduser().resolve()
         self.inspect_installation(target)
         if not isinstance(mirror, bool) or not isinstance(online, bool):
             raise TypeError("mirror and online must be bools")
@@ -116,7 +150,7 @@ class JobRuntime:
         except ModuleNotFoundError:
             pass
         return self._begin_operation("setup", {
-            "source": str(self.storage_root()), "target": str(target),
+            "source": str(self.root()), "target": str(target),
             "mirror": mirror, "online": online,
         }, on_done)
 
@@ -125,8 +159,14 @@ class JobRuntime:
             raise ValueError("Choose a storage target")
         target = Path(target).expanduser().resolve()
         return self._begin_operation("migrate", {
-            "source": str(self.storage_root()), "target": str(target),
+            "source": str(self.root()), "target": str(target),
         }, on_done)
+
+    def clear_storage(self, root, *, on_done=None):
+        """Stop the server and permanently remove the confirmed installation folder."""
+        if Path(root) != self.root():
+            raise ValueError("Server folder changed. Confirm deletion again.")
+        return self._begin_operation("clear_storage", {"root": str(root)}, on_done)
 
     def clear_resource(self, name, *, on_done=None):
         if not isinstance(name, str) or not name:
@@ -171,6 +211,8 @@ class JobRuntime:
         if self._operation is not None:
             return self._operation.name == "start" and name == "stop"
         state = self.state()
+        if name == "clear_storage":
+            return not self.jobs and state in {"IDLE", "OFFLINE", "ERROR"}
         if name == "setup":
             return state == "UNAVAILABLE"
         if name == "start":
@@ -212,10 +254,11 @@ class JobRuntime:
                 except Exception as error:
                     operation.state = "failed"
                     operation.error = f"Setup completed, but post_setup failed: {error}"
-            if operation.on_done:
+            if operation.on_done is not None:
                 operation.on_done(operation)
-            elif operation.error:
-                logging.getLogger(__name__).error("%s: %s", operation.name, operation.error)
+            elif operation.state == "failed":
+                title = "Server setup failed" if operation.name == "setup" else "Server operation failed"
+                report_failure(title, operation.name, operation.error)
         except Exception as error:
             operation.state, operation.error = "failed", str(error)
             logging.getLogger(__name__).exception("Operation completion failed")
@@ -230,20 +273,20 @@ class JobRuntime:
         except Exception as error:
             job._status = {"state": "failed", "error": str(error)}
 
-    def storage_root(self, path=None):
+    def root(self, path=None):
         """Read or save the configured location without creating its directory."""
         if path is not None:
             path = Path(path).expanduser().resolve()
-        if callable(self.storage_root_setting):
-            configured = self.storage_root_setting() if path is None else self.storage_root_setting(path)
+        if callable(self.root_setting):
+            configured = self.root_setting() if path is None else self.root_setting(path)
         else:
             if path is not None:
-                self.storage_root_setting = path
-            configured = self.storage_root_setting
+                self.root_setting = path
+            configured = self.root_setting
         return Path(configured).expanduser().resolve()
 
     def server_log_path(self):
-        return self.storage_root() / "server.log"
+        return self.root() / "server.log"
 
     def operator_classes(self):
         if self._operator_classes is not None:
@@ -323,7 +366,7 @@ class JobRuntime:
 
             def invoke(self, context, _event):
                 if not self.directory:
-                    self.directory = str(runtime.storage_root())
+                    self.directory = str(runtime.root())
                 return context.window_manager.invoke_props_dialog(self, width=460)
 
             def draw(self, _context):
@@ -331,12 +374,12 @@ class JobRuntime:
                 self.layout.prop(self, "use_mirror")
 
             def request(self, _context):
-                return {"target": self.directory or str(runtime.storage_root()),
+                return {"target": self.directory or str(runtime.root()),
                         "mirror": self.use_mirror, "online": bpy.app.online_access}
 
         class MigrateStorage(OperationOperator, bpy.types.Operator):
             bl_idname = f"{runtime.namespace}.migrate_storage"
-            bl_label = "Migrate Storage"
+            bl_label = "Move Folder"
             operation = "migrate"
 
             directory: bpy.props.StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE"})
@@ -344,7 +387,7 @@ class JobRuntime:
 
             def invoke(self, context, _event):
                 if not self.directory:
-                    self.directory = str(runtime.storage_root().parent)
+                    self.directory = str(runtime.root().parent)
                 context.window_manager.fileselect_add(self)
                 return {"RUNNING_MODAL"}
 
@@ -352,7 +395,7 @@ class JobRuntime:
                 if not self.directory.strip():
                     raise ValueError("Choose a migration target")
                 selected = Path(self.directory).expanduser().resolve()
-                name = runtime.storage_root().name
+                name = runtime.root().name
                 target = next((path for path in (selected, *selected.parents)
                                if path.name.lower() == name.lower()), selected / name)
                 return {"target": str(target)}
@@ -363,6 +406,27 @@ class JobRuntime:
                     self.report({"WARNING"}, warning)
                     return
                 return "Folder migration completed"
+
+        class ClearStorage(OperationOperator, bpy.types.Operator):
+            bl_idname = f"{runtime.namespace}.clear_storage"
+            bl_label = "Clear Folder"
+            bl_options = {"INTERNAL"}
+            operation = "clear_storage"
+
+            def invoke(self, context, _event):
+                self.root = runtime.root()
+                return context.window_manager.invoke_props_dialog(self, width=520, confirm_text="Delete Folder")
+
+            def draw(self, _context):
+                self.layout.label(text="Stop the server and permanently delete this folder?", icon="ERROR")
+                self.layout.label(text=str(self.root), translate=False)
+                self.layout.label(text="All files, including the environment, models and jobs, will be deleted.")
+
+            def request(self, _context):
+                return {"root": self.root}
+
+            def response(self, _context, result):
+                return "Server folder deleted"
 
         class ClearJobFiles(OperationOperator, bpy.types.Operator):
             bl_idname = f"{runtime.namespace}.clear_job_files"
@@ -466,6 +530,7 @@ class JobRuntime:
         self._operator_classes = (
             SetupServer,
             MigrateStorage,
+            ClearStorage,
             ClearJobFiles,
             ConfirmClearJobFiles,
             CancelJob,
@@ -517,7 +582,7 @@ class JobRuntime:
             if job._on_done is not None:
                 job._on_done(job)
             elif job.state == "failed":
-                logging.getLogger(__name__).error("%s: %s", job.name, job.error)
+                report_failure("Job failed", job.name, job.error)
         except Exception as error:
             job.state, job.error, job.result = "failed", str(error), None
             logging.getLogger(__name__).exception("Job completion failed: %s", job.name)
@@ -556,7 +621,7 @@ class JobRuntime:
         self._ticking = True
         try:
             try:
-                self.server.poll(available=self._config.environment_ready(self.storage_root()))
+                self.server.poll(available=self._config.environment_ready(self.root()))
             except (OSError, RuntimeError) as error:
                 self.server.snapshot = {"state": "ERROR", "message": str(error)}
                 if self._operation is not None:
@@ -643,8 +708,8 @@ class JobRuntime:
             if state != self._status_bar_state:
                 self._status_bar_state = state
                 timers = bpy.app.timers
-                if not timers.is_registered(self._redraw_status_bars):
-                    timers.register(self._redraw_status_bars)
+                if not timers.is_registered(self._status_bar_timer):
+                    timers.register(self._status_bar_timer)
 
     def _redraw_status_bars(self):
         import bpy
@@ -666,7 +731,7 @@ class JobRuntime:
         if self._operation is not None:
             return {"setup": "INSTALLING", "migrate": "MIGRATING", "start": "STARTING",
                     "stop": "STOPPING", "restart": "STOPPING"}.get(self._operation.name, "PROCESSING")
-        if not self._config.environment_ready(self.storage_root()):
+        if not self._config.environment_ready(self.root()):
             return "UNAVAILABLE"
         state = self.server.snapshot.get("state", "OFFLINE")
         if state in {"STARTING", "STOPPING", "ERROR"}:
@@ -726,9 +791,9 @@ class JobRuntime:
         except ModuleNotFoundError:
             return
         timers = getattr(bpy.app, "timers", None)
-        if timers is None or timers.is_registered(self._poll_server):
+        if timers is None or timers.is_registered(self._poll_timer):
             return
-        timers.register(self._poll_server, first_interval=1.0, persistent=True)
+        timers.register(self._poll_timer, first_interval=1.0, persistent=True)
 
     def disable(self):
         self._closing = True
@@ -748,7 +813,7 @@ class JobRuntime:
                 bpy = None
             timers = getattr(getattr(bpy, "app", None), "timers", None)
             if timers is not None:
-                for callback in (self._poll_server, self._redraw_status_bars):
+                for callback in (self._poll_timer, self._status_bar_timer):
                     if timers.is_registered(callback):
                         timers.unregister(callback)
             self._status_bar_state = None

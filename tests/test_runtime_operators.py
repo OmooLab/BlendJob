@@ -14,7 +14,7 @@ from blendjob.runtime import JobRuntime
 def runtime(tmp_path):
     entrypoint = tmp_path / "server.py"
     entrypoint.touch()
-    runtime = JobRuntime("blendjob_test", server=f"{entrypoint}:server", storage_root=tmp_path / "storage", environment={"python": "3.12"})
+    runtime = JobRuntime("blendjob_test", server=f"{entrypoint}:server", root=tmp_path / "storage", environment={"python": "3.12"})
     runtime._config.environment_ready = Mock(return_value=True)
     classes = runtime.operator_classes()
     for cls in classes:
@@ -82,7 +82,7 @@ def test_migration_opens_folder_selection_at_current_parent(runtime):
     operator = SimpleNamespace(directory="")
     context = SimpleNamespace(window_manager=SimpleNamespace(fileselect_add=Mock()))
     assert cls.invoke(operator, context, None) == {"RUNNING_MODAL"}
-    assert operator.directory == str(runtime.storage_root().parent)
+    assert operator.directory == str(runtime.root().parent)
     context.window_manager.fileselect_add.assert_called_once_with(operator)
 
 

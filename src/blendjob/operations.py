@@ -6,6 +6,7 @@ MAINTENANCE_MESSAGES = {
     "setup": "Installing environment",
     "migrate": "Migrating Folder",
     "preview_files": "Reading job files",
+    "clear_storage": "Deleting Server folder",
     "clear_files": "Deleting job files",
 }
 
@@ -43,7 +44,7 @@ class Operation:
             if (control.directory / f"cancel-{self.identifier}").exists():
                 raise RuntimeError("Operation cancelled")
             (control.directory / f"saving-{self.identifier}").touch()
-            runtime.storage_root(self.parameters["target"])
+            runtime.root(self.parameters["target"])
         except Exception as exception:
             error = str(exception)
         control.acknowledge(self.identifier, error)

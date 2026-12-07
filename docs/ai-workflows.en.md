@@ -6,7 +6,7 @@ An AI feature commonly has four stages: prepare isolated dependencies, download 
 
 ```python
 environment = {
-    "python": "3.10",
+    "python": "3.12",
     "packages": [
         "numpy==2.4.2",
         "huggingface-hub==1.4.1",
@@ -18,7 +18,7 @@ environment = {
 }
 ```
 
-The Blender side stays lightweight. These packages are installed in `storage_root/.venv` and imported by Server Handlers.
+The Blender side stays lightweight. These packages are installed in `root/.venv` and imported by Server Handlers.
 
 ## 2. Manage models with a Resource
 
@@ -51,7 +51,7 @@ class ModelManager:
 
 @server.resource("models")
 def create_models(job_server):
-    return ModelManager(job_server.storage_root / "models")
+    return ModelManager(job_server.root / "models")
 ```
 
 Model files live in persistent storage, while sessions live in Server memory. The model directory remains available after rebuilding the environment.
@@ -83,12 +83,9 @@ def post_setup(runtime):
 
 
 runtime = JobRuntime(
-    "server:server",
-    entrypoint_root=Path(__file__).parent,
-    storage_root=Path.home() / ".my-addon",
+    "my_addon",
     environment=environment,
     post_setup=post_setup,
-    namespace="my_addon",
 )
 ```
 
@@ -139,5 +136,5 @@ Blender data handling stays in `response()`, while inference dependencies and mo
 - Add an application-level file lock when multiple processes can download into the same model directory.
 - Expose model state through `snapshot()` so the UI reflects backend facts.
 - Call `check_cancelled()` at natural inference checkpoints.
-- Keep rebuildable sessions in memory and model weights under `storage_root/models`.
+- Keep rebuildable sessions in memory and model weights under `root/models`.
 - Offer a `clear()` action to release memory or GPU memory.

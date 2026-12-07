@@ -49,7 +49,7 @@ Keep Blender Data API reads and writes inside the Operator's `request()` and `re
 
 ## Environment and Storage Root
 
-The Runtime's `storage_root` is the persistent data root. BlendJob manages the isolated environment, job directories, install records, and logs there. Your project can also store models and caches under it.
+The Runtime's `root` is the persistent data root. BlendJob manages the isolated environment, job directories, install records, and logs there. Your project can also store models and caches under it.
 
 The environment declaration contains a Python version, common packages, and platform packages. When the declaration changes, the Runtime uses its configuration hash to request a fresh installation, keeping deployment state aligned with project configuration.
 

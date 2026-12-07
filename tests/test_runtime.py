@@ -17,10 +17,10 @@ class JobRuntimeEnvironmentTest(unittest.TestCase):
     def test_install_commands_include_explicit_source(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "example.py").touch()
-            runtime = JobRuntime("example", server=str(Path(directory) / "example.py") + ":server", storage_root=directory, environment={"python": "3.12"})
+            runtime = JobRuntime("example", server=str(Path(directory) / "example.py") + ":server", root=directory, environment={"python": "3.12"})
 
-            official = runtime._config.install_command(runtime.storage_root())
-            mirror = runtime._config.install_command(runtime.storage_root(), source="mirror")
+            official = runtime._config.install_command(runtime.root())
+            mirror = runtime._config.install_command(runtime.root(), source="mirror")
 
         self.assertEqual(official[-2:], ["--source", "official"])
         self.assertEqual(mirror[-2:], ["--source", "mirror"])
@@ -30,11 +30,11 @@ class JobRuntimeEnvironmentTest(unittest.TestCase):
             entrypoint = Path(directory) / "example.py"
             entrypoint.touch()
             target = Path(directory) / "server"
-            runtime = JobRuntime("example", server=f"{entrypoint}:server", storage_root=target, environment={"python": "3.12"})
-            self.assertEqual(runtime.storage_root(), target)
+            runtime = JobRuntime("example", server=f"{entrypoint}:server", root=target, environment={"python": "3.12"})
+            self.assertEqual(runtime.root(), target)
             self.assertEqual(runtime.state(), "UNAVAILABLE")
             self.assertFalse(target.exists())
-            runtime._config.install_command(runtime.storage_root())
+            runtime._config.install_command(runtime.root())
             self.assertTrue((target / "environment.json").is_file())
 
     def test_setup_target_inspection_and_execution_reject_unrelated_data(self):
@@ -43,7 +43,7 @@ class JobRuntimeEnvironmentTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             entrypoint = Path(directory) / "app.py"
             entrypoint.touch()
-            runtime = JobRuntime("example", server=f"{entrypoint}:server", storage_root=Path(directory) / "current", environment={"python": "3.12"})
+            runtime = JobRuntime("example", server=f"{entrypoint}:server", root=Path(directory) / "current", environment={"python": "3.12"})
             target = Path(directory) / "selected"
             self.assertFalse(runtime.inspect_installation(target)["environment_ready"])
             self.assertFalse(target.exists())
@@ -107,7 +107,7 @@ def test_defaults_follow_factory_file_without_importing_server(tmp_path, monkeyp
     monkeypatch.chdir(tmp_path)
     runtime = create()
     assert runtime._config.server_entrypoint == f"{entry.resolve()}:server"
-    assert runtime.storage_root() == home / ".example"
+    assert runtime.root() == home / ".example"
     assert not home.exists()
     assert not runtime._registered
     assert runtime.jobs == []
@@ -122,13 +122,13 @@ def test_relative_server_override_and_dynamic_storage(tmp_path, server):
     callback = Mock()
     scope = {"__file__": str(tmp_path / "runtime.py"), "JobRuntime": JobRuntime,
              "server": server, "storage": lambda: location[0], "callback": callback}
-    exec("runtime = JobRuntime('example', server=server, environment={'python': '3.12'}, storage_root=storage, post_setup=callback)", scope)
+    exec("runtime = JobRuntime('example', server=server, environment={'python': '3.12'}, root=storage, post_setup=callback)", scope)
     runtime = scope["runtime"]
     attribute = "service" if server.endswith(":service") else "server"
     assert runtime._config.server_entrypoint == f"{entry}:" + attribute
-    assert runtime.storage_root() == location[0]
+    assert runtime.root() == location[0]
     location[0] = tmp_path / "second"
-    assert runtime.storage_root() == location[0]
+    assert runtime.root() == location[0]
     assert runtime.post_setup is callback
     callback.assert_not_called()
 

@@ -12,7 +12,7 @@ A BlendJob feature has three parts:
 
 1. A Server Handler defines the Python task.
 2. `JobRuntime` configures the Server entrypoint, environment, and storage.
-3. A Blender Operator inherits `runtime.JobOperatorBase`, submits parameters, and applies the result on Blender's main thread.
+3. A Blender Operator inherits `runtime.JobOperator`, submits parameters, and applies the result on Blender's main thread.
 
 ## Quick example
 
@@ -36,21 +36,9 @@ Configure the Blender runtime:
 
 ```python
 # example_job/__init__.py
-from pathlib import Path
-
 from blendjob import JobRuntime
 
-
-runtime = JobRuntime(
-    "server:server",
-    entrypoint_root=Path(__file__).parent,
-    storage_root=Path.home() / ".example-job",
-    environment={
-        "python": "3.10",
-        "packages": ["numpy==2.4.2"],
-    },
-    namespace="example_job",
-)
+runtime = JobRuntime("example_job", environment={"python": "3.12"})
 ```
 
 Define the Blender Operator:
@@ -59,10 +47,7 @@ Define the Blender Operator:
 # example_job/__init__.py (continued)
 import bpy
 
-JobOperatorBase = runtime.JobOperatorBase
-
-
-class DoubleValue(JobOperatorBase, bpy.types.Operator):
+class DoubleValue(runtime.JobOperator, bpy.types.Operator):
     bl_idname = "example_job.double_value"
     bl_label = "Double Value"
     job_type = "double"
@@ -104,7 +89,8 @@ Supported runtime targets are Python 3.10+, Windows x64, macOS arm64, and Linux 
 
 - [Getting Started](https://docs.omoolab.xyz/blendjob/latest/en/getting-started/)
 - [How BlendJob Works](https://docs.omoolab.xyz/blendjob/latest/en/how-it-works/)
-- [Blender Integration](https://docs.omoolab.xyz/blendjob/latest/en/blender-integration/)
+- [Configure the runtime](https://docs.omoolab.xyz/blendjob/latest/en/runtime/)
+- [Operator inputs and results](https://docs.omoolab.xyz/blendjob/latest/en/operators/)
 - [Server and Jobs](https://docs.omoolab.xyz/blendjob/latest/en/server-jobs/)
 - [AI Workflows](https://docs.omoolab.xyz/blendjob/latest/en/ai-workflows/)
 - [API Reference](https://docs.omoolab.xyz/blendjob/latest/en/api/)

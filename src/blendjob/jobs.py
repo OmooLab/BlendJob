@@ -8,7 +8,7 @@ from .translations import translate_progress
 
 
 BUILTIN_OPERATIONS = frozenset({
-    "setup", "migrate", "clear_resource", "preview_files", "clear_files",
+    "setup", "migrate", "clear_storage", "clear_resource", "preview_files", "clear_files",
     "start", "stop", "restart",
 })
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})

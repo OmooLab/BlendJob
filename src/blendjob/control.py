@@ -8,7 +8,7 @@ from .configuration import ServerConfiguration
 from .operations import MAINTENANCE_MESSAGES
 from .control_maintenance import SetupOperation, MigrateOperation, CommitUncertain
 from .processes import RegisteredServerProcess
-from .storage import StorageLock, read_json, write_json
+from .storage import StorageLock, read_json, remove_server_directory, write_json
 
 
 class ControlService:
@@ -20,7 +20,7 @@ class ControlService:
         config = read_json(self.directory / "config.json")
         self.parent = RegisteredServerProcess(config.pop("parent_pid"))
         self.stopping = False
-        self.root = Path(config.pop("storage_root"))
+        self.root = Path(config.pop("root"))
         self.config = ServerConfiguration(**config)
         self.server = self.config.server_controller(self.root, directory_lock=StorageLock())
 
@@ -61,6 +61,9 @@ class ControlService:
             elif action == "restart":
                 self.server.restart()
                 result = {}
+            elif action == "clear_storage":
+                self.clear_storage(Path(parameters["root"]))
+                result = {}
             elif action == "clear_resource":
                 result = self.server.clear_resource(parameters["name"])
             elif action in {"preview_files", "clear_files"}:
@@ -83,6 +86,20 @@ class ControlService:
         finally:
             self.completed_sequence = command["sequence"]
             self.publish_server()
+
+    def clear_storage(self, root):
+        """Remove the confirmed installation under an exclusive storage lock."""
+        if root != self.root or root in (Path.home(), root.parent):
+            raise ValueError("Invalid Server folder")
+        self.server.stop()
+        lock = self.server.directory_lock
+        lock.acquire(root)
+        try:
+            if not self.config.environment_ready(root):
+                raise ValueError("Invalid Server folder")
+            remove_server_directory(root)
+        finally:
+            lock.release()
 
     def publish_server(self):
         state = {**self.server.snapshot, "command_sequence": self.completed_sequence}

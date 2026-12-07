@@ -31,7 +31,7 @@ class ControlProcess:
         self.directory = Path(self._temporary.name)
         config = {
             "server_entrypoint": self.runtime._config.server_entrypoint,
-            "storage_root": str(self.runtime.storage_root()),
+            "root": str(self.runtime.root()),
             "environment": self.runtime._config.environment,
             "parent_pid": os.getpid(),
         }
@@ -117,7 +117,7 @@ class ProcessServer:
 
     def submit(self, job_type, parameters):
         identifier = self.control.send("job", job_type=job_type, parameters=parameters)
-        return {"job_id": identifier, "directory": str(self.runtime.storage_root() / "jobs" / identifier)}
+        return {"job_id": identifier, "directory": str(self.runtime.root() / "jobs" / identifier)}
 
     def status(self, job_id):
         return self.control.status(job_id)

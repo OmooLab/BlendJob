@@ -9,10 +9,10 @@ Server Resource 用于保存跨 Job 复用的对象，例如 AI 模型、ONNX Se
 ```python
 @server.resource("model_manager")
 def create_model_manager(job_server):
-    return ModelManager(job_server.storage_root / "models")
+    return ModelManager(job_server.root / "models")
 ```
 
-工厂在 Runtime 绑定 Storage Root 后执行，因此可以安全地从 `job_server.storage_root` 创建项目目录。
+工厂在 Runtime 绑定 Storage Root 后执行，因此可以安全地从 `job_server.root` 创建项目目录。
 
 ## 在 Handler 中使用
 

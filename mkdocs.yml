@@ -12,9 +12,13 @@ nav:
       - 快速开始: getting-started.md
       - 工作原理: how-it-works.md
   - 开发指南:
-      - Blender 集成: blender-integration.md
-      - Server 与 Job: server-jobs.md
       - Environment 与存储: environment.md
+      - 配置 Runtime: runtime.md
+      - Operator 参数与返回值: operators.md
+      - Server 与 Job: server-jobs.md
+      - 面板与服务器控制: interface.md
+      - 直接提交任务: submission.md
+      - 错误处理: errors.md
       - Server Resource: resources.md
       - AI 工作流: ai-workflows.md
   - API Reference: api.md
@@ -76,9 +80,13 @@ plugins:
             快速开始: Getting Started
             工作原理: How It Works
             开发指南: Guides
-            Blender 集成: Blender Integration
-            Server 与 Job: Server and Jobs
             Environment 与存储: Environment and Storage
+            配置 Runtime: Configure the runtime
+            Operator 参数与返回值: Operator Parameters and Return Values
+            Server 与 Job: Server and Jobs
+            面板与服务器控制: Panels and Server Controls
+            直接提交任务: Submit jobs directly
+            错误处理: Error Handling
             Server Resource: Server Resources
             AI 工作流: AI Workflows
 

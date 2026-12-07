@@ -49,7 +49,7 @@ Blender Data API 的读取和写入放在 Operator 的 `request()` 与 `response
 
 ## Environment 与 Storage Root
 
-Runtime 的 `storage_root` 是持久数据根目录。BlendJob 在这里管理独立 Environment、Job 目录、安装记录与日志；项目也可以在其中保存模型和缓存。
+Runtime 的 `root` 是持久数据根目录。BlendJob 在这里管理独立 Environment、Job 目录、安装记录与日志；项目也可以在其中保存模型和缓存。
 
 Environment 声明包含 Python 版本、通用 packages 和平台 packages。声明发生变化时，Runtime 根据配置 Hash 提示重新安装，使部署状态与项目配置保持一致。
 

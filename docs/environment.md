@@ -2,11 +2,27 @@
 
 BlendJob 为 Server 管理独立 Python Environment。Blender 进程保持轻量，任务依赖集中声明在 Runtime 配置中。
 
+## 扩展启用时找不到 blendjob
+
+在扩展根目录运行以下命令。
+
+```bash
+python -m pip download blendjob --only-binary=:all: --no-deps -d wheels
+```
+
+打开 ZIP，确认 `wheels/` 与 `blender_manifest.toml` 在同一层。把下载文件的完整名称复制到 Manifest 的 `wheels` 列表中。例如文件名为 `blendjob-0.1.29-py3-none-any.whl` 时，写成下面这样。
+
+```toml
+wheels = ["./wheels/blendjob-0.1.29-py3-none-any.whl"]
+```
+
+启用扩展时 Blender 加载这个 wheel。点击「设置服务器」时，BlendJob 再安装服务器代码需要的依赖。
+
 ## 声明依赖
 
 ```python
 environment = {
-    "python": "3.10",
+    "python": "3.12",
     "packages": [
         "numpy==2.4.2",
         "pillow==12.1.1",
@@ -40,19 +56,23 @@ Runtime 会规范化 Environment 声明并计算稳定 Hash。成功安装后，
 
 ## Storage Root
 
-`storage_root` 可以是路径，也可以是返回路径的 callable：
+创建 Runtime 时用 `root` 指定服务器文件夹，用 `runtime.root()` 读取当前路径。也可以传入函数，读取时 BlendJob 调用 `root()`，保存新位置时调用 `root(path)`。函数应返回当前路径。
 
 ```python
+from pathlib import Path
+from blendjob import JobRuntime
+
 runtime = JobRuntime(
-    ...,
-    storage_root=Path.home() / ".my-addon",
+    "example_job",
+    environment={"python": "3.12"},
+    root=Path.home() / ".my-addon",
 )
 ```
 
 BlendJob 使用以下目录：
 
 ```text
-<storage_root>/
+<root>/
 ├── .venv/
 ├── environment.json
 ├── install.log

@@ -6,7 +6,7 @@ AI 功能通常包含四个阶段：准备独立依赖、下载模型、复用�
 
 ```python
 environment = {
-    "python": "3.10",
+    "python": "3.12",
     "packages": [
         "numpy==2.4.2",
         "huggingface-hub==1.4.1",
@@ -18,7 +18,7 @@ environment = {
 }
 ```
 
-Blender 侧继续保持轻量；这些 packages 安装在 `storage_root/.venv`，由 Server Handler 导入。
+Blender 侧继续保持轻量；这些 packages 安装在 `root/.venv`，由 Server Handler 导入。
 
 ## 2. 用 Resource 管理模型
 
@@ -51,7 +51,7 @@ class ModelManager:
 
 @server.resource("models")
 def create_models(job_server):
-    return ModelManager(job_server.storage_root / "models")
+    return ModelManager(job_server.root / "models")
 ```
 
 模型文件保存在持久目录，Session 保存在 Server 内存中。Environment 重建后，模型目录仍可继续使用。
@@ -83,12 +83,9 @@ def post_setup(runtime):
 
 
 runtime = JobRuntime(
-    "server:server",
-    entrypoint_root=Path(__file__).parent,
-    storage_root=Path.home() / ".my-addon",
+    "my_addon",
     environment=environment,
     post_setup=post_setup,
-    namespace="my_addon",
 )
 ```
 
@@ -139,5 +136,5 @@ Blender 数据处理集中在 `response()`，推理依赖和模型生命周期�
 - 给下载到同一模型目录的多进程操作增加业务层文件锁。
 - 在 `snapshot()` 中暴露模型状态，让 UI 基于后端事实显示操作。
 - 在推理自然阶段调用 `check_cancelled()`。
-- 把可重建的 Session 放在内存，把模型权重放在 `storage_root/models`。
+- 把可重建的 Session 放在内存，把模型权重放在 `root/models`。
 - 通过 `clear()` 提供释放内存或显存的用户操作。

@@ -11,7 +11,7 @@ from .processes import RegisteredServerProcess
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--entrypoint", required=True)
-    parser.add_argument("--storage-root", required=True)
+    parser.add_argument("--root", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--instance-id", required=True)
@@ -61,7 +61,7 @@ def watch_parent(parent_pid, shutdown_event, interval=1.0):
 def main():
     args = parse_args()
     server = load_server(args.entrypoint)
-    server.bind(args.storage_root)
+    server.bind(args.root)
 
     import uvicorn
 

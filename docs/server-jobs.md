@@ -2,33 +2,24 @@
 
 `JobServer` 运行在独立 Python 进程中。项目通过装饰器注册 Handler，Handler 使用 `JobContext` 访问工作目录、进度、取消和 Resource。
 
-## 注册 Handler
+## 报告进度与响应取消
+
+在快速开始的 `server/__init__.py` 中替换 `double` 函数和它的装饰器。
 
 ```python
-from blendjob import JobServer
+import time
 
 
-server = JobServer("Image Tools")
-
-
-@server.job("resize_image")
-def resize_image(context, parameters):
-    source = parameters["input_path"]
-    width = int(parameters["width"])
-    context.progress(0.1, "Opening image")
-
-    image = open_image(source)
-    context.check_cancelled()
-
-    context.progress(0.5, "Resizing image")
-    resized = image.resize(width)
-
-    output = context.directory / "resized.png"
-    resized.save(output)
-    return {"image": output.name, "width": width}
+@server.job("double")
+def double(context, parameters):
+    for step in range(50):
+        context.check_cancelled()
+        time.sleep(0.1)
+        context.progress((step + 1) / 50, "Calculating")
+    return {"value": parameters["value"] * 2}
 ```
 
-`job_type` 是 Blender Operator 与 Handler 之间的稳定名称，使用小写 `snake_case`。`parameters` 是 Operator 提交的字典。
+重新加载扩展，让服务器读到新代码，再点 **Double Value**。状态栏的进度条会走五秒，最后显示 42。再运行一次，中途点 ×，下一次 `check_cancelled()` 就会结束计算。
 
 ## JobContext
 
@@ -38,7 +29,7 @@ Handler 常用的上下文成员如下：
 | --- | --- |
 | `job_id` | 当前 Job 的唯一 ID |
 | `job_type` | 当前 Job 类型 |
-| `storage_root` | Runtime 配置的持久根目录 |
+| `root` | Runtime 配置的持久根目录 |
 | `directory` | 当前 Job 的独立工作目录 |
 | `progress(value, message, **message_args)` | 发布 0.0–1.0 进度、消息模板与参数 |
 | `check_cancelled()` | 在安全检查点响应取消 |

@@ -6,6 +6,47 @@ import pytest
 from blendjob import JobServer
 
 
+@pytest.mark.parametrize("name,title", [
+    ("setup", "Server setup failed"),
+    ("download_required_models", "Job failed"),
+    ("work", "Job failed"),
+])
+def test_default_failure_popup(job_runtime, monkeypatch, name, title):
+    bpy = Mock()
+    bpy.app.background = False
+    bpy.app.translations.pgettext_iface.side_effect = lambda text: text
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+    if name == "setup":
+        job_runtime._config.environment_ready = Mock(return_value=False)
+        task = job_runtime.setup()
+        job_runtime._tick()
+        identifier = task.identifier
+    else:
+        task = job_runtime.submit(name)
+        identifier = task._job_id
+    job_runtime.server.states[identifier] = {"state": "failed", "error": "Connection failed"}
+    job_runtime._tick()
+    popup = bpy.context.window_manager.popup_menu
+    popup.assert_called_once()
+    assert popup.call_args.kwargs["title"] == title
+    menu = Mock()
+    popup.call_args.args[0](menu, None)
+    menu.layout.label.assert_called_once_with(text="Connection failed", translate=False)
+    assert task.error == "Connection failed"
+
+
+def test_callback_owns_failure_reporting(job_runtime, monkeypatch):
+    bpy = Mock()
+    bpy.app.background = False
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+    callback = Mock()
+    job = job_runtime.submit("work", on_done=callback)
+    job_runtime.server.states[job._job_id] = {"state": "failed", "error": "Failed"}
+    job_runtime._tick()
+    callback.assert_called_once_with(job)
+    bpy.context.window_manager.popup_menu.assert_not_called()
+
+
 def test_direct_submission_snapshots_parameters_and_completes_once(job_runtime):
     runtime = job_runtime
     callback = Mock()
@@ -122,7 +163,7 @@ def test_migration_saves_location_once_before_finishing(job_runtime, tmp_path):
     runtime._tick()
     runtime.server.states[job.identifier] = {"state": "awaiting_save"}
     runtime._tick()
-    assert runtime.storage_root() == tmp_path / "moved"
+    assert runtime.root() == tmp_path / "moved"
     assert job._location_acknowledged
     runtime._tick()
     assert not job.done
@@ -133,20 +174,20 @@ def test_migration_saves_location_once_before_finishing(job_runtime, tmp_path):
 
 def test_migration_save_failure_is_acknowledged(job_runtime, tmp_path):
     runtime = job_runtime
-    source = runtime.storage_root()
+    source = runtime.root()
 
     def location(target=None):
         if target is not None:
             raise RuntimeError("Cannot save")
         return source
 
-    runtime.storage_root_setting = location
+    runtime.root_setting = location
     job = runtime.migrate(tmp_path / "moved")
     runtime._tick()
     runtime.server.states[job.identifier] = {"state": "awaiting_save"}
     runtime._tick()
     runtime.server.control.acknowledge.assert_called_once_with(job.identifier, "Cannot save")
-    assert runtime.storage_root() == source
+    assert runtime.root() == source
     runtime.server.states[job.identifier] = {"state": "failed", "error": "Cannot save"}
     runtime._tick()
     assert job.done and job.state == "failed" and not runtime.jobs

@@ -14,7 +14,7 @@ def service_at(tmp_path):
     entrypoint.touch()
     write_json(tmp_path / "config.json", {
         "server_entrypoint": f"{entrypoint}:server", "environment": {"python": "3.12"},
-        "storage_root": str(tmp_path / "storage"), "parent_pid": os.getpid(),
+        "root": str(tmp_path / "storage"), "parent_pid": os.getpid(),
     })
     return ControlService(tmp_path)
 

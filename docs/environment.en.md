@@ -2,11 +2,27 @@
 
 BlendJob manages an isolated Python environment for the Server. The Blender process stays lightweight, while task dependencies live in the Runtime configuration.
 
+## Blender cannot import blendjob
+
+Run this command in the extension root.
+
+```bash
+python -m pip download blendjob --only-binary=:all: --no-deps -d wheels
+```
+
+Open the ZIP. Check that `wheels/` is beside `blender_manifest.toml`. Copy the downloaded filename into the manifest. For example, if the file is `blendjob-0.1.29-py3-none-any.whl`, use this entry.
+
+```toml
+wheels = ["./wheels/blendjob-0.1.29-py3-none-any.whl"]
+```
+
+Blender loads this wheel when enabling the extension. **Set Up Server** installs the packages used by the server code.
+
 ## Declare dependencies
 
 ```python
 environment = {
-    "python": "3.10",
+    "python": "3.12",
     "packages": [
         "numpy==2.4.2",
         "pillow==12.1.1",
@@ -40,19 +56,23 @@ The Runtime normalizes the environment declaration and calculates a stable hash.
 
 ## Storage Root
 
-`storage_root` can be a path or a callable returning a path:
+Set `root` to the server folder and read its current path with `runtime.root()`. You can also pass a function. BlendJob calls `root()` to read the location and `root(path)` to save a new one. Return the current path in both cases.
 
 ```python
+from pathlib import Path
+from blendjob import JobRuntime
+
 runtime = JobRuntime(
-    ...,
-    storage_root=Path.home() / ".my-addon",
+    "example_job",
+    environment={"python": "3.12"},
+    root=Path.home() / ".my-addon",
 )
 ```
 
 BlendJob uses this layout:
 
 ```text
-<storage_root>/
+<root>/
 ├── .venv/
 ├── environment.json
 ├── install.log

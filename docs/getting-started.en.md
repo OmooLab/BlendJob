@@ -1,173 +1,96 @@
-# Getting Started
+# Getting started
 
-This guide creates a minimal Blender extension: install an isolated Python environment, send an integer to a local Job Server, and display the result in Blender.
+Build an extension with one button. Click **Double Value** to send 21 to the server and display 42 in Blender.
 
-## Minimal layout
+## 1. Bundle BlendJob
 
-```text
-example_job/
-├── __init__.py
-├── blender_manifest.toml
-├── server/
-│   └── __init__.py
-└── wheels/
-    └── blendjob-<version>-py3-none-any.whl
+Create `example_job/` and run this command inside it. It downloads one wheel into `wheels/`.
+
+```bash
+python -m pip download blendjob --no-deps --only-binary=:all: -d wheels
 ```
 
-Modules under `server/` run in the dedicated process, while Blender loads the root `__init__.py`. To make the complete call flow easy to follow, this guide keeps all Blender-side code in `__init__.py`; a larger project can split it into focused modules later.
-
-## 1. Bundle the BlendJob wheel
-
-Copy the BlendJob wheel into `wheels/` and declare it in `blender_manifest.toml`:
-
-The snippet below shows only the field added for BlendJob. Keep the extension's existing name, version, Blender version, license, and other manifest fields.
+Create `blender_manifest.toml`. Replace the filename on the last line with the one you downloaded.
 
 ```toml
+schema_version = "1.0.0"
+id = "example_job"
+version = "1.0.0"
+name = "Example Job"
+tagline = "Double a number on a local server"
+maintainer = "Example"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
 wheels = ["./wheels/blendjob-<version>-py3-none-any.whl"]
 ```
 
-Blender can now import `blendjob` when it enables the extension.
+[Download the wheel and configure dependencies](environment.md)
 
-## 2. Register a Server Handler
+## 2. Write the calculation
 
-Create `server/__init__.py`:
+Create `server/__init__.py`. The `double` function returns twice the number it receives.
 
 ```python
 from blendjob import JobServer
 
-
-server = JobServer("Example Job Server")
+server = JobServer("Example")
 
 
 @server.job("double")
 def double(context, parameters):
-    context.progress(0.5, "Calculating")
-    context.check_cancelled()
     return {"value": parameters["value"] * 2}
 ```
 
-`@server.job("double")` registers a public job type. The Handler receives a `JobContext` and a plain parameter dictionary. Its return value becomes a Blender-side `JobResult`.
+[Register handlers, report progress and return results](server-jobs.md)
 
-## 3. Configure the Runtime
+## 3. Add a button to Blender
 
-Create the `JobRuntime` instance in the root `__init__.py`:
-
-```python
-from pathlib import Path
-
-from blendjob import JobRuntime
-
-
-runtime = JobRuntime(
-    "server:server",
-    entrypoint_root=Path(__file__).parent,
-    storage_root=Path.home() / ".example-job",
-    environment={
-        "python": "3.10",
-        "packages": ["numpy==2.4.2"],
-    },
-    namespace="example_job",
-)
-```
-
-The configuration means:
-
-- `server:server`: load the `server` object from `server/__init__.py`
-- `entrypoint_root`: resolve the relative Server entrypoint from this directory
-- `storage_root`: persist the environment, job files, models, and logs here
-- `environment`: declare the backend Python version and packages
-- `namespace`: prefix the `bl_idname` of BlendJob's built-in Operators
-
-NumPy is included to demonstrate application dependency declaration. The `double` Handler itself does not use NumPy, so the example also runs after removing `packages`.
-
-## 4. Define the Blender Operator
-
-Continue in `__init__.py` and define the application Operator:
+Create `__init__.py` at the extension root. The operator’s `job_type` matches the name `double` above, so a click sends `value` to that function.
 
 ```python
 import bpy
+from blendjob import JobRuntime
 
-JobOperator = runtime.JobOperator
+runtime = JobRuntime("example_job", environment={"python": "3.12"})
 
 
-class DoubleValue(JobOperator, bpy.types.Operator):
+class DoubleValue(runtime.JobOperator, bpy.types.Operator):
     bl_idname = "example_job.double_value"
     bl_label = "Double Value"
     job_type = "double"
 
     value: bpy.props.IntProperty(default=21)
 
-    def request(self, _context):
-        return {"value": self.value}
+    def response(self, context, result):
+        return f"Result: {result.value['value']}"
 
-    def response(self, _context, result):
-        self.report({"INFO"}, f"Result: {result.value['value']}")
-```
 
-This example submits `{"value": 21}`. After success, `response()` receives the result on Blender's main thread.
-
-The explicit `request()` makes the data crossing from Blender to the Server easy to see. If omitted, `JobOperator` automatically turns declared Operator properties into the parameter dictionary. `response()` is optional as well; without it, the Operator simply finishes with `FINISHED` after a successful job.
-
-## 5. Install the environment on first use
-
-Continue in `__init__.py` and add a minimal panel:
-
-```python
-class ExampleJobPanel(bpy.types.Panel):
-    bl_idname = "EXAMPLE_JOB_PT_main"
-    bl_label = "Example Job"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Example"
-
-    def draw(self, _context):
-        layout = self.layout
-        runtime.draw_server_controls(layout)
-        runtime.draw_jobs(layout)
-        if runtime.can_submit():
-            layout.operator("example_job.double_value")
-```
-
-The default controls offer setup on first use, including a mirror option. The application action is available when the environment is ready and the server is offline, starting, idle, or processing.
-
-## 6. Register the extension
-
-Finally, register the application types and Runtime in the same `__init__.py`:
-
-```python
-CLASSES = (
-    DoubleValue,
-    ExampleJobPanel,
-)
+def draw_menu(self, context):
+    if runtime.can_submit():
+        self.layout.operator(DoubleValue.bl_idname)
+    else:
+        runtime.draw_server_controls(self.layout)
 
 
 def register():
-    for class_type in CLASSES:
-        bpy.utils.register_class(class_type)
     runtime.register()
+    bpy.utils.register_class(DoubleValue)
+    bpy.types.VIEW3D_MT_object.append(draw_menu)
 
 
 def unregister():
+    bpy.types.VIEW3D_MT_object.remove(draw_menu)
+    bpy.utils.unregister_class(DoubleValue)
     runtime.unregister()
-    for class_type in reversed(CLASSES):
-        bpy.utils.unregister_class(class_type)
 ```
 
-`runtime.register()` registers the environment installer, job cancellation, server controls, and log Operator. The panel displays progress with `runtime.draw_jobs(layout)`.
+[Configure the runtime](runtime.md) | [Pass arguments and handle results](operators.md) | [Menus and registration](interface.md)
 
-## 7. Install and run
+## 4. Run
 
-1. Build and install the extension.
-2. Allow Online Access in Blender Preferences.
-3. Open the **Example** tab in the 3D View sidebar.
-4. Click **Install Environment**.
-5. Click **Double Value** when installation completes.
-6. Blender reports `Result: 42`.
+Zip `blender_manifest.toml`, `__init__.py`, `server/` and `wheels/` together. In Blender Preferences, choose **Install from Disk**, select the ZIP, enable the extension and allow online access.
 
-The first job submission starts a local Server dedicated to the current Blender instance. Later jobs reuse the same process and environment.
+ In Object Mode in the 3D Viewport, choose **Object → Set Up Server**. After setup, choose **Object → Double Value**. Blender reports `Result: 42`.
 
-## Next steps
-
-- Learn custom requests, result import, and cleanup in [Blender Integration](blender-integration.md).
-- Learn output files, progress, and cancellation in [Server and Jobs](server-jobs.md).
-- Extend this example with model downloads and inference in [AI Workflows](ai-workflows.md).
+[Submit jobs directly](submission.md) | [Error Handling](errors.md)

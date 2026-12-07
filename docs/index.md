@@ -26,8 +26,10 @@ flowchart LR
 
 1. [快速开始](getting-started.md)：复制一份最小 Extension，安装 Environment 并运行第一个 Job。
 2. [工作原理](how-it-works.md)：了解进程、Environment、队列和数据流。
-3. [Blender 集成](blender-integration.md)：把实际业务参数和结果接入 Operator。
-4. [Server 与 Job](server-jobs.md)：实现耗时任务、输出文件、进度和取消。
+3. [Operator 参数与返回值](operators.md)：把实际业务参数和结果接入 Operator。
+4. [Server 与 Job](server-jobs.md)：注册任务、报告进度并响应取消。
+5. [面板与服务器控制](interface.md)：注册面板、显示任务进度并管理服务器。
+6. [直接提交任务](submission.md)：批量提交任务，通过回调[处理错误](errors.md)。
 
 需要扩展能力时继续阅读：
 
@@ -49,7 +51,7 @@ flowchart LR
 ## 选择下一步
 
 - 让一个按钮执行后端 Python：从[快速开始](getting-started.md)复制最小结构。
-- 接入已有 Blender Operator：阅读[Blender 集成](blender-integration.md)。
+- 接入已有 Blender Operator：阅读[Operator 参数与返回值](operators.md)。
 - 使用 NumPy、ONNX Runtime 或 PyTorch：阅读[Environment 与存储](environment.md)。
 - 下载并复用模型：阅读[AI 工作流](ai-workflows.md)。
 - 查询模型状态或释放显存：阅读[Server Resource](resources.md)。

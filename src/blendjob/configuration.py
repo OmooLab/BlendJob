@@ -32,14 +32,14 @@ class ServerConfiguration:
         config = root / "environment.json"
         config.write_text(json.dumps(self.environment, indent=2), encoding="utf-8")
         installer = Path(__file__).with_name("launcher") / "install.py"
-        return [sys.executable, str(installer), "--storage-root", str(root),
+        return [sys.executable, str(installer), "--root", str(root),
                 "--config", str(config), "--status", str(root / "install-status.json"),
                 "--source", source]
 
     def server_command(self, root, port, instance_id):
         launcher = Path(__file__).with_name("launcher") / "runner.py"
         return [str(environment_python(root)), "-u", str(launcher),
-                "--entrypoint", self.server_entrypoint, "--storage-root", str(root),
+                "--entrypoint", self.server_entrypoint, "--root", str(root),
                 "--host", "127.0.0.1", "--port", str(port),
                 "--instance-id", instance_id, "--parent-pid", str(os.getpid())]
 

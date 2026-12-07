@@ -17,7 +17,7 @@ def test_worker_failure_exits_control_process_and_reports_error(tmp_path, failur
     entrypoint.touch()
     write_json(tmp_path / "config.json", {
         "server_entrypoint": f"{entrypoint}:server", "environment": {"python": "3.12"},
-        "storage_root": str(tmp_path / "storage"), "parent_pid": os.getpid(),
+        "root": str(tmp_path / "storage"), "parent_pid": os.getpid(),
     })
     identifier = "a" * 32
     if failure == "job":

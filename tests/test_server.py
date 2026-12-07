@@ -12,7 +12,7 @@ class ServerTest(unittest.TestCase):
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary_directory.cleanup)
-        self.storage_root = Path(self.temporary_directory.name)
+        self.root = Path(self.temporary_directory.name)
 
     def wait_for_job(self, context, timeout=2.0):
         deadline = time.monotonic() + timeout
@@ -24,7 +24,7 @@ class ServerTest(unittest.TestCase):
         self.fail(f"Job did not finish: {context._snapshot()}")
 
     def test_runs_jobs_in_fifo_order(self):
-        server = JobServer("Test", storage_root=self.storage_root)
+        server = JobServer("Test", root=self.root)
         first_started = threading.Event()
         release_first = threading.Event()
         order = []
@@ -47,7 +47,7 @@ class ServerTest(unittest.TestCase):
         server.close()
 
     def test_queued_job_can_be_cancelled(self):
-        server = JobServer("Test", storage_root=self.storage_root)
+        server = JobServer("Test", root=self.root)
         first_started = threading.Event()
         release_first = threading.Event()
         executed = []
@@ -70,7 +70,7 @@ class ServerTest(unittest.TestCase):
         server.close()
 
     def test_job_has_opaque_directory_and_progress(self):
-        server = JobServer("Test", storage_root=self.storage_root)
+        server = JobServer("Test", root=self.root)
 
         @server.job("example")
         def example(context, _parameters):
@@ -80,7 +80,7 @@ class ServerTest(unittest.TestCase):
         context = server.submit("example", {})
         status = self.wait_for_job(context)
         self.assertRegex(context.job_id, r"^[0-9a-f]{32}$")
-        self.assertEqual(context.directory, self.storage_root / "jobs" / context.job_id)
+        self.assertEqual(context.directory, self.root / "jobs" / context.job_id)
         self.assertEqual(status["result"], {"value": 42})
         self.assertEqual(
             set(status),
@@ -101,7 +101,7 @@ class ServerTest(unittest.TestCase):
         server.close()
 
     def test_handler_details_and_traceback_stay_in_job_log(self):
-        server = JobServer("Test", storage_root=self.storage_root)
+        server = JobServer("Test", root=self.root)
 
         @server.job("broken")
         def broken(context, _parameters):
@@ -144,7 +144,7 @@ class ServerTest(unittest.TestCase):
             def close(self):
                 events.append("close")
 
-        server = JobServer("Test", storage_root=self.storage_root)
+        server = JobServer("Test", root=self.root)
         server.add_resource("example", Resource())
         self.assertTrue(server.clear_resource("example"))
         server.close()
@@ -159,7 +159,7 @@ class ServerTest(unittest.TestCase):
             def close(self):
                 events.append("close")
 
-        server = JobServer("Test", storage_root=self.storage_root)
+        server = JobServer("Test", root=self.root)
         server.add_resource("example", Resource())
 
         @server.job("example")
@@ -182,7 +182,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(events, ["job", "close"])
 
     def test_closed_server_rejects_new_jobs(self):
-        server = JobServer("Test", storage_root=self.storage_root)
+        server = JobServer("Test", root=self.root)
 
         @server.job("example")
         def example(_context, _parameters):

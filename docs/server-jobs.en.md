@@ -2,33 +2,24 @@
 
 `JobServer` runs in the dedicated Python process. The project registers Handlers with decorators, and each Handler uses `JobContext` for storage, progress, cancellation, and Resources.
 
-## Register a Handler
+## Reporting progress and handling cancellation
+
+Replace the quickstart’s `double` function and its decorator in `server/__init__.py`.
 
 ```python
-from blendjob import JobServer
+import time
 
 
-server = JobServer("Image Tools")
-
-
-@server.job("resize_image")
-def resize_image(context, parameters):
-    source = parameters["input_path"]
-    width = int(parameters["width"])
-    context.progress(0.1, "Opening image")
-
-    image = open_image(source)
-    context.check_cancelled()
-
-    context.progress(0.5, "Resizing image")
-    resized = image.resize(width)
-
-    output = context.directory / "resized.png"
-    resized.save(output)
-    return {"image": output.name, "width": width}
+@server.job("double")
+def double(context, parameters):
+    for step in range(50):
+        context.check_cancelled()
+        time.sleep(0.1)
+        context.progress((step + 1) / 50, "Calculating")
+    return {"value": parameters["value"] * 2}
 ```
 
-The `job_type` is the stable name shared by the Blender Operator and Handler, written in lowercase `snake_case`. `parameters` is the dictionary submitted by the Operator.
+Reload the extension to pick up the new server code and click **Double Value**. The status bar advances for five seconds before Blender reports 42. Run it again and click ×. The next `check_cancelled()` ends the calculation.
 
 ## JobContext
 
@@ -38,7 +29,7 @@ Handlers commonly use these context members:
 | --- | --- |
 | `job_id` | Unique ID of the current job |
 | `job_type` | Type of the current job |
-| `storage_root` | Persistent root configured by the Runtime |
+| `root` | Persistent root configured by the Runtime |
 | `directory` | Dedicated directory for the current job |
 | `progress(value, message, **message_args)` | Publish progress from 0.0 to 1.0, a message template, and its parameters |
 | `check_cancelled()` | Respond to cancellation at a safe checkpoint |

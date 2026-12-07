@@ -26,8 +26,10 @@ For your first integration, read these guides in order:
 
 1. [Getting Started](getting-started.md): copy a minimal extension, install its environment, and run the first job.
 2. [How BlendJob Works](how-it-works.md): understand processes, environments, queues, and data flow.
-3. [Blender Integration](blender-integration.md): connect real application parameters and results to an Operator.
-4. [Server and Jobs](server-jobs.md): implement long tasks, output files, progress, and cancellation.
+3. [Operator Parameters and Return Values](operators.md): connect real application parameters and results to an Operator.
+4. [Server and Jobs](server-jobs.md): register handlers, report progress and handle cancellation.
+5. [Panels and Server Controls](interface.md): register a panel, display progress and manage the server.
+6. [Submit jobs directly](submission.md): submit batches and [handle errors](errors.md) in callbacks.
 
 Continue with the topic guides when you need more:
 
@@ -49,7 +51,7 @@ Continue with the topic guides when you need more:
 ## Choose your next step
 
 - Run backend Python from a button: copy the layout in [Getting Started](getting-started.md).
-- Connect an existing Blender Operator: read [Blender Integration](blender-integration.md).
+- Connect an existing Blender Operator: read [Operator Parameters and Return Values](operators.md).
 - Use NumPy, ONNX Runtime, or PyTorch: read [Environment and Storage](environment.md).
 - Download and reuse models: read [AI Workflows](ai-workflows.md).
 - Expose model state or release GPU memory: read [Server Resources](resources.md).

@@ -29,7 +29,7 @@ class InstallerTest(unittest.TestCase):
             )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--storage-root", result.stdout)
+        self.assertIn("--root", result.stdout)
         self.assertIn("--config", result.stdout)
 
     def test_runner_launcher_uses_bundled_package_without_installing_it(self):
@@ -49,7 +49,7 @@ class InstallerTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--entrypoint", result.stdout)
-        self.assertIn("--storage-root", result.stdout)
+        self.assertIn("--root", result.stdout)
 
 
 class EnvironmentInstallationTest(unittest.TestCase):

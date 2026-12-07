@@ -24,7 +24,7 @@ from blendjob.storage import read_json, write_json
 ])
 def test_lifecycle_transition_ignores_old_snapshots(tmp_path, action, transition, finished):
     from blendjob.process import ProcessServer
-    server = ProcessServer(Mock(storage_root=lambda: tmp_path))
+    server = ProcessServer(Mock(root=lambda: tmp_path))
     server.control = Mock(directory=tmp_path, sequence=2)
     server.control.process.poll.return_value = None
     server.control.send.return_value = "operation"
@@ -40,7 +40,7 @@ def test_lifecycle_transition_ignores_old_snapshots(tmp_path, action, transition
 
 def test_stop_failure_and_control_crash_end_transition(tmp_path):
     from blendjob.process import ProcessServer
-    server = ProcessServer(Mock(storage_root=lambda: tmp_path))
+    server = ProcessServer(Mock(root=lambda: tmp_path))
     server.control = Mock(directory=tmp_path, sequence=1)
     server.control.send.return_value = "operation"
     server.control.process.poll.return_value = None
@@ -52,6 +52,20 @@ def test_stop_failure_and_control_crash_end_transition(tmp_path):
     server.control.process.poll.return_value = 1
     server.poll()
     assert server.snapshot["state"] == "ERROR"
+
+
+def test_clear_storage_stops_server_and_removes_entire_root(runtime):
+    root = runtime.root()
+    (root / "model.bin").write_bytes(b"model")
+    job = runtime.server.submit("echo", {})
+    assert wait_for(runtime.server, job["job_id"])["state"] == "succeeded"
+    with pytest.raises(ValueError, match="changed"):
+        runtime.clear_storage(root.parent)
+    operation = runtime.clear_storage(root)
+    wait_until(lambda: (runtime._tick() or operation.done))
+    assert operation.state == "succeeded", operation.error
+    assert not root.exists()
+    assert runtime.state() == "UNAVAILABLE"
 
 
 def test_stop_stays_stopping_until_service_exits_and_can_restart(runtime):
@@ -69,7 +83,7 @@ def test_stop_stays_stopping_until_service_exits_and_can_restart(runtime):
         time.sleep(0.025)
     assert state == "OFFLINE"
     assert wait_for(runtime.server, job["job_id"])["state"] == "cancelled"
-    assert not (runtime.storage_root() / "server-process.json").exists()
+    assert not (runtime.root() / "server-process.json").exists()
     # Allow a health poll: stopping must not enable automatic restart.
     time.sleep(1.2)
     runtime.server.poll()
@@ -96,7 +110,7 @@ def wait(context, parameters):
 @server.job("cold")
 def cold(context, parameters):
     import ctypes, sys
-    count = context.storage_root / "cold-count.txt"
+    count = context.root / "cold-count.txt"
     count.write_text(count.read_text() + "x" if count.exists() else "x")
     if sys.platform == "win32":
         ctypes.PyDLL("kernel32").Sleep(3200)
@@ -125,7 +139,7 @@ def ignore_cancel(context, parameters):
         capture_output=True, text=True,
     )
     assert probe.returncode == 0, probe.stdout + probe.stderr
-    runtime = JobRuntime("process_test", server=f"{entrypoint}:server", storage_root=root, environment={"python": f"{sys.version_info.major}.{sys.version_info.minor}"})
+    runtime = JobRuntime("process_test", server=f"{entrypoint}:server", root=root, environment={"python": f"{sys.version_info.major}.{sys.version_info.minor}"})
     write_json(root / "manifest.json", {"environment_hash": runtime._config.environment_hash})
     with (
         patch.object(threading.Thread, "start", side_effect=AssertionError("Parent thread")),
@@ -157,7 +171,7 @@ def wait_until(predicate):
 
 def test_setup_transfers_running_server_and_directory_lock(runtime, tmp_path):
     from blendjob.storage import StorageLock
-    source = runtime.storage_root()
+    source = runtime.root()
     target = tmp_path / "prepared"
     shutil.copytree(source, target, symlinks=True)
     (source / "manifest.json").unlink()
@@ -171,7 +185,7 @@ def test_setup_transfers_running_server_and_directory_lock(runtime, tmp_path):
             current = path
         return current
 
-    runtime.storage_root_setting = location
+    runtime.root_setting = location
     setup = runtime.setup(target, online=False)
     wait_until(lambda: (runtime._tick() or setup.done))
     assert setup.state == "succeeded", setup.error
@@ -277,7 +291,7 @@ def test_queued_cancellation_does_not_submit_to_service(runtime):
 
 @pytest.mark.parametrize("save_fails", [False, True])
 def test_offline_setup_saves_on_parent_and_propagates_failure(runtime, save_fails):
-    target = runtime.storage_root()
+    target = runtime.root()
     current = target.with_name("uninstalled")
     current.mkdir()
     parent = threading.get_ident()
@@ -293,7 +307,7 @@ def test_offline_setup_saves_on_parent_and_propagates_failure(runtime, save_fail
             current = path
         return current
 
-    runtime.storage_root_setting = location
+    runtime.root_setting = location
     operation = runtime.setup(target, online=False)
     wait_until(lambda: (runtime._tick() or operation.done))
     assert operation.state == ("failed" if save_fails else "succeeded"), operation.error
@@ -317,7 +331,7 @@ def test_shutdown_reaps_control_and_service(runtime):
     job = runtime.server.submit("wait", {})
     wait_for(runtime.server, job["job_id"], lambda state: state.get("state") == "running" and "directory" in state)
     process = runtime.server.control.process
-    root = runtime.storage_root()
+    root = runtime.root()
     record = read_json(root / "server-process.json")
     runtime.server.detach()
     assert process.poll() is not None
@@ -341,7 +355,7 @@ def test_job_file_cleanup_rejects_a_stale_service_instance(runtime):
 
 @pytest.mark.parametrize("save_fails", [False, True])
 def test_migration_commits_before_removing_source(runtime, tmp_path, save_fails):
-    source = runtime.storage_root()
+    source = runtime.root()
     target = tmp_path / "moved"
     (source / "model.bin").write_bytes(b"model cache")
     current = source
@@ -356,7 +370,7 @@ def test_migration_commits_before_removing_source(runtime, tmp_path, save_fails)
             current = path
         return current
 
-    runtime.storage_root_setting = location
+    runtime.root_setting = location
     active = runtime.server.submit("wait", {})
     wait_for(runtime.server, active["job_id"], lambda state: "directory" in state)
     operation = runtime.migrate(target)
@@ -403,5 +417,5 @@ def test_cold_first_job_and_second_job_both_complete_once(runtime):
     assert first.state == second.state == "succeeded", (first.error, second.error)
     assert first.result.value == {"index": 1}
     assert second.result.value == {"index": 2}
-    assert (runtime.storage_root() / "cold-count.txt").read_text() == "x"
+    assert (runtime.root() / "cold-count.txt").read_text() == "x"
     assert not runtime.jobs

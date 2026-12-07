@@ -53,9 +53,9 @@ INDEX_ENVIRONMENT_VARIABLES = (
 )
 
 
-def uv_path(storage_root):
+def uv_path(root):
     filename = "uv.exe" if os.name == "nt" else "uv"
-    return Path(storage_root) / "tools" / filename
+    return Path(root) / "tools" / filename
 
 
 def uv_target():
@@ -171,14 +171,14 @@ def _extract_uv(archive, destination):
 
 
 def install_uv(
-    storage_root,
+    root,
     status,
     phase=1,
     start=0.01,
     end=0.20,
     mirror=False,
 ):
-    destination = uv_path(storage_root)
+    destination = uv_path(root)
     if destination.is_file():
         write_status(status, end, "Installing uv", phase=phase)
         return destination
@@ -414,18 +414,18 @@ def install_environment_variables(mirror=False):
     return environment
 
 
-def install(storage_root, environment, status, source="official"):
+def install(root, environment, status, source="official"):
     if source not in {"official", "mirror"}:
         raise ValueError(f"Unknown install source: {source}")
     mirror = source == "mirror"
     environment = normalized_environment(environment)
-    storage_root = Path(storage_root).resolve()
-    storage_root.mkdir(parents=True, exist_ok=True)
-    venv = storage_root / ".venv"
-    manifest = storage_root / "manifest.json"
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    venv = root / ".venv"
+    manifest = root / "manifest.json"
     expected_digest = environment_digest(environment)
     write_status(status, 0.0, "Starting installation")
-    uv = install_uv(storage_root, status, mirror=mirror)
+    uv = install_uv(root, status, mirror=mirror)
     manifest.unlink(missing_ok=True)
     command_environment = install_environment_variables(mirror)
     install_python_environment(
@@ -436,7 +436,7 @@ def install(storage_root, environment, status, source="official"):
     )
     packages = resolved_packages(environment)
     install_packages(
-        [uv, "pip", "install", "--python", environment_python(storage_root), *packages],
+        [uv, "pip", "install", "--python", environment_python(root), *packages],
         status,
         environment=command_environment,
         mirror=mirror,
@@ -458,7 +458,7 @@ def install(storage_root, environment, status, source="official"):
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--storage-root", required=True)
+    parser.add_argument("--root", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--status", required=True)
     parser.add_argument(
@@ -473,7 +473,7 @@ def main():
     args = parse_args()
     try:
         environment = json.loads(Path(args.config).read_text(encoding="utf-8"))
-        install(args.storage_root, environment, args.status, source=args.source)
+        install(args.root, environment, args.status, source=args.source)
     except Exception as error:
         write_status(
             args.status,

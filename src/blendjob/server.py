@@ -51,13 +51,13 @@ class JobContext:
         job_type,
         parameters,
         resources,
-        storage_root,
+        root,
         directory,
     ):
         self.job_id = job_id
         self.job_type = job_type
         self._parameters = parameters
-        self.storage_root = Path(storage_root)
+        self.root = Path(root)
         self.directory = Path(directory)
         self.log_path = self.directory / "job.log"
         self._resources = resources
@@ -158,7 +158,7 @@ class JobServer:
         self,
         name,
         *,
-        storage_root=None,
+        root=None,
         max_job_history=100,
     ):
         self.name = name
@@ -177,22 +177,22 @@ class JobServer:
         self.closed = False
         self.shutdown_event = threading.Event()
         self.started_at = time.time()
-        self.storage_root = Path(storage_root) if storage_root is not None else None
+        self.root = Path(root) if root is not None else None
         self.jobs_directory = (
-            self.storage_root / "jobs" if self.storage_root is not None else None
+            self.root / "jobs" if self.root is not None else None
         )
 
-    def bind(self, storage_root):
+    def bind(self, root):
         """Bind the Server to the Runtime-owned Storage Root."""
-        storage_root = Path(storage_root).resolve()
-        if self.storage_root is not None:
-            current = self.storage_root.resolve()
-            if current != storage_root:
+        root = Path(root).resolve()
+        if self.root is not None:
+            current = self.root.resolve()
+            if current != root:
                 raise RuntimeError(
                     f"Job Server is already bound to another Storage Root: {current}"
                 )
-        self.storage_root = storage_root
-        self.jobs_directory = storage_root / "jobs"
+        self.root = root
+        self.jobs_directory = root / "jobs"
         for name, factory in tuple(self.resource_factories.items()):
             if name not in self.resources:
                 self.resources[name] = factory(self)
@@ -216,7 +216,7 @@ class JobServer:
             if name in self.resources or name in self.resource_factories:
                 raise ValueError(f"Resource is already registered: {name}")
             self.resource_factories[name] = factory
-            if self.storage_root is not None:
+            if self.root is not None:
                 self.resources[name] = factory(self)
             return factory
 
@@ -293,7 +293,7 @@ class JobServer:
         return result
 
     def submit(self, job_type, parameters, *, job_id=None):
-        if self.storage_root is None or self.jobs_directory is None:
+        if self.root is None or self.jobs_directory is None:
             raise RuntimeError("Bind the Job Server to a Storage Root before submitting")
         job_id = job_id or uuid.uuid4().hex
         if job_type not in self.handlers:
@@ -319,7 +319,7 @@ class JobServer:
                 job_type,
                 parameters,
                 self.resources,
-                self.storage_root,
+                self.root,
                 directory,
             )
             self.jobs[job_id] = context
@@ -433,7 +433,7 @@ class JobServer:
         with self.lock:
             if self.closed or self.active_job_id is not None or self._queued_job_count():
                 raise RuntimeError("Job Server is busy or stopped")
-            root = self.storage_root.resolve()
+            root = self.root.resolve()
             directory = root / "jobs"
             result = {"jobs": [], "bytes": 0, "skipped": 0, "failed": []}
             if not directory.exists():
@@ -461,12 +461,12 @@ class JobServer:
                     result["failed"].append({"job": child.name, "error": str(error)})
             return result
 
-    def create_app(self, instance_id, storage_root=None):
+    def create_app(self, instance_id, root=None):
         from fastapi import FastAPI, HTTPException
 
-        if storage_root is not None:
-            self.bind(storage_root)
-        elif self.storage_root is None:
+        if root is not None:
+            self.bind(root)
+        elif self.root is None:
             raise RuntimeError("Storage Root is required to create the Job Server app")
 
         @asynccontextmanager

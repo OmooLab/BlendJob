@@ -9,10 +9,10 @@ Register a factory with `@server.resource()`:
 ```python
 @server.resource("model_manager")
 def create_model_manager(job_server):
-    return ModelManager(job_server.storage_root / "models")
+    return ModelManager(job_server.root / "models")
 ```
 
-The factory runs after the Runtime binds the Storage Root, so it can create project directories from `job_server.storage_root`.
+The factory runs after the Runtime binds the Storage Root, so it can create project directories from `job_server.root`.
 
 ## Use it in a Handler
 

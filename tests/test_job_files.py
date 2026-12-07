@@ -10,13 +10,13 @@ from blendjob import JobServer
 
 @pytest.fixture
 def server(tmp_path):
-    instance = JobServer("Test", storage_root=tmp_path)
+    instance = JobServer("Test", root=tmp_path)
     yield instance
     instance.close()
 
 
 def create_job(server, name="a" * 32):
-    directory = server.storage_root / "jobs" / name
+    directory = server.root / "jobs" / name
     directory.mkdir(parents=True)
     (directory / "output.bin").write_bytes(b"output")
     server.jobs[name] = SimpleNamespace(_snapshot=lambda: {"state": "succeeded"})
@@ -25,9 +25,9 @@ def create_job(server, name="a" * 32):
 
 def test_preview_clear_and_history_preserve_resources(server):
     job = create_job(server)
-    shared_file = server.storage_root / "shared.bin"
+    shared_file = server.root / "shared.bin"
     shared_file.write_bytes(b"shared")
-    log = server.storage_root / "server.log"
+    log = server.root / "server.log"
     log.write_text("log")
     resource = Mock()
     server.resources["shared_resource"] = resource
@@ -93,7 +93,7 @@ def test_redirected_paths_are_never_deleted(server, monkeypatch, location):
 
 
 def test_only_uuid_job_directories_are_candidates(server):
-    root = server.storage_root / "jobs"
+    root = server.root / "jobs"
     (root / "user-files").mkdir(parents=True)
     (root / ("a" * 32)).write_text("not a directory")
     assert server.preview_job_files()["jobs"] == []
