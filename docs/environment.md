@@ -10,10 +10,10 @@ BlendJob 为 Server 管理独立 Python Environment。Blender 进程保持轻量
 python -m pip download blendjob --only-binary=:all: --no-deps -d wheels
 ```
 
-打开 ZIP，确认 `wheels/` 与 `blender_manifest.toml` 在同一层。把下载文件的完整名称复制到 Manifest 的 `wheels` 列表中。例如文件名为 `blendjob-0.1.29-py3-none-any.whl` 时，写成下面这样。
+打开 ZIP，确认 `wheels/` 与 `blender_manifest.toml` 在同一层。把下载文件的完整名称复制到 Manifest 的 `wheels` 列表中。例如文件名为 `blendjob-0.1.30-py3-none-any.whl` 时，写成下面这样。
 
 ```toml
-wheels = ["./wheels/blendjob-0.1.29-py3-none-any.whl"]
+wheels = ["./wheels/blendjob-0.1.30-py3-none-any.whl"]
 ```
 
 启用扩展时 Blender 加载这个 wheel。点击「设置服务器」时，BlendJob 再安装服务器代码需要的依赖。

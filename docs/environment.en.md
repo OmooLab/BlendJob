@@ -10,10 +10,10 @@ Run this command in the extension root.
 python -m pip download blendjob --only-binary=:all: --no-deps -d wheels
 ```
 
-Open the ZIP. Check that `wheels/` is beside `blender_manifest.toml`. Copy the downloaded filename into the manifest. For example, if the file is `blendjob-0.1.29-py3-none-any.whl`, use this entry.
+Open the ZIP. Check that `wheels/` is beside `blender_manifest.toml`. Copy the downloaded filename into the manifest. For example, if the file is `blendjob-0.1.30-py3-none-any.whl`, use this entry.
 
 ```toml
-wheels = ["./wheels/blendjob-0.1.29-py3-none-any.whl"]
+wheels = ["./wheels/blendjob-0.1.30-py3-none-any.whl"]
 ```
 
 Blender loads this wheel when enabling the extension. **Set Up Server** installs the packages used by the server code.

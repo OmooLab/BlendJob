@@ -100,21 +100,23 @@ def test_register_unregister_owns_one_header_callback(job_runtime, blender, monk
     runtime.unregister()
 
 
-def test_runtime_reuses_timer_callbacks_by_identity(job_runtime, blender, monkeypatch):
+def test_runtime_reuses_timer_callbacks_by_identity(blender, monkeypatch):
+    from blendjob import JobRuntime
+
     bpy, _, _ = blender
-    runtime = job_runtime
+    runtime = JobRuntime("test", server=__file__, environment={"python": "3.12"})
     monkeypatch.setattr(runtime, "operator_classes", lambda: ())
+    item = SimpleNamespace(progress=0.0, text="Preparing")
+    monkeypatch.setattr(runtime, "_status_bar_item", lambda: item)
     active = {}
     timers = bpy.app.timers
     timers.is_registered = lambda callback: id(callback) in active
     timers.register = lambda callback, **kw: active.update({id(callback): callback})
     timers.unregister = lambda callback: active.pop(id(callback))
-    del runtime.enable, runtime.redraw_ui
     runtime.register()
     runtime.enable()
-    job = runtime.submit("work")
-    runtime._tick()
-    job.progress = 0.5
+    runtime.redraw_ui()
+    item.progress = 0.5
     runtime.redraw_ui()
     assert len(active) == 2
     runtime.unregister()
