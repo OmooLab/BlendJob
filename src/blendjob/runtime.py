@@ -247,6 +247,9 @@ class JobRuntime:
             operation.phase = status.get("phase")
             if operation.state not in TERMINAL_STATES:
                 return
+            # The terminal command can arrive before the next server snapshot.
+            if operation.name == "stop" and operation.state == "succeeded":
+                self.server.snapshot = {"state": "OFFLINE", "message": "Offline"}
             operation.result = status.get("result")
             operation.error = status.get("error", "")
         except Exception as error:

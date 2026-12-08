@@ -101,3 +101,12 @@ def test_progress_and_cancel_rows_are_independent(job_runtime):
     assert rows[1].progress.call_args.kwargs["factor"] == 0
     assert rows[0].row.return_value.operator.return_value.job_id == a.id
     assert rows[1].row.return_value.operator.return_value.job_id == b.id
+
+
+def test_stop_completion_precedes_server_snapshot(job_runtime):
+    stopped = job_runtime.stop()
+    job_runtime._tick()
+    job_runtime.server.snapshot = {"state": "STOPPING"}
+    job_runtime.server.states[stopped.identifier] = {"state": "succeeded", "result": {}}
+    job_runtime._tick()
+    assert stopped.done and job_runtime.state() == "OFFLINE"
