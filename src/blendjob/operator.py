@@ -1,4 +1,5 @@
 import json
+from inspect import isgenerator
 from contextlib import contextmanager
 
 
@@ -48,17 +49,19 @@ class JobOperator:
             cls.__annotations__ = annotations
 
     def request(self, _context):
-        """Return the complete JSON parameters submitted to the Server."""
+        """Return JSON parameters, optionally yielding (progress, message) first."""
         return operator_properties(self)
 
     def response(self, _context, _result):
-        """Apply the result on Blender's main thread and optionally return an INFO message."""
+        """Apply the result, optionally yielding (progress, message) before returning an INFO message."""
 
     def cleanup(self):
         """Release invocation resources after every terminal outcome."""
 
     def execute(self, context):
         self._cleaned = False
+        self._context = context
+        self._message = None
         self._job = None
         self._window_manager = getattr(context, "window_manager", None)
         self._window = getattr(context, "window", None)
@@ -66,13 +69,12 @@ class JobOperator:
         self._region = getattr(context, "region", None)
         try:
             parameters = self.request(context)
-            if not isinstance(parameters, dict):
-                raise TypeError("request(context) must return a dict")
-            self._job = self._runtime().submit(
-                self.job_type, parameters,
-                on_done=lambda job: self._complete(context, job),
-            )
-            self._job.message = self.starting_message
+            if parameters is None:
+                raise TypeError("request(context) must return a dict or a generator")
+            self._job = self._runtime().submit(self.job_type, parameters)
+            self._job._operator = self
+            if self._job._steps is None:
+                self._job.message = self.starting_message
             self._timer = context.window_manager.event_timer_add(self.poll_interval, window=context.window)
             context.window_manager.modal_handler_add(self)
         except Exception as error:
@@ -89,9 +91,6 @@ class JobOperator:
         if job is None or job.done:
             self._remove_job_timer()
             return {"FINISHED"} if job is not None and job.state == "succeeded" else {"CANCELLED"}
-        if event.type == "ESC":
-            job.cancel()
-            return {"RUNNING_MODAL"}
         return {"PASS_THROUGH"}
 
     @contextmanager
@@ -114,18 +113,22 @@ class JobOperator:
         with bpy.context.temp_override(**override):
             yield bpy.context
 
-    def _complete(self, context, job):
+    def _step(self, steps):
+        with self._response_context(self._context):
+            return next(steps)
+
+    def _apply_result(self, result):
+        response = self.response(self._context, result)
+        if isgenerator(response):
+            response = yield from response
+        self._message = response
+
+    def _complete(self, job):
         try:
-            if job.state == "succeeded":
-                with self._response_context(context) as response_context:
-                    message = self.response(response_context, job.result)
-                if message:
-                    self.report({"INFO"}, message)
+            if job.state == "succeeded" and self._message:
+                self.report({"INFO"}, self._message)
             elif job.state == "failed":
                 self.report({"ERROR"}, job.error or "Server job failed")
-        except Exception as error:
-            self.report({"ERROR"}, str(error))
-            raise
         finally:
             try:
                 self._cleanup_once()

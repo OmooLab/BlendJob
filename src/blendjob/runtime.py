@@ -1,4 +1,6 @@
 import json
+from inspect import isgenerator
+from time import monotonic
 import logging
 import sys
 import textwrap
@@ -78,6 +80,7 @@ class JobRuntime:
         self._registered = False
         self._status_bar_state = None
         # Blender identifies timers by callable identity. Keep each bound method alive.
+        self._next_poll = 0.0
         self._poll_timer = self._poll_server
         self._status_bar_timer = self._redraw_status_bars
 
@@ -86,10 +89,7 @@ class JobRuntime:
             if item is not None:
                 row = header.layout.row(align=True)
                 row.ui_units_x = self.config["progress_width"]
-                if isinstance(item, Job):
-                    self._draw_job(row, item)
-                else:
-                    row.progress(factor=item.progress, type="BAR", text=item.text)
+                row.progress(factor=item.progress, type="BAR", text=item.text)
 
         self._status_bar_draw = draw_status_bar
         self.server = ProcessServer(self)
@@ -113,9 +113,15 @@ class JobRuntime:
             raise TypeError("on_done must be callable")
         if parameters is None:
             parameters = {}
-        if not isinstance(parameters, dict):
-            raise TypeError("Job parameters must be a dict")
-        parameters = json.loads(json.dumps(parameters, allow_nan=False))
+        steps = parameters if isgenerator(parameters) else None
+        if steps is not None:
+            # Capture the selected target before Blender handles another event.
+            try:
+                progress, message = self._progress(next(steps))
+            except StopIteration as stop:
+                steps = None
+                parameters = stop.value
+        parameters = {} if steps is not None else self._parameters(parameters)
         if name in BUILTIN_OPERATIONS:
             raise ValueError(f"Use runtime.{name}() for server operations")
         if not self.can_submit():
@@ -123,7 +129,11 @@ class JobRuntime:
         self.enable()
         job = Job(self, name, parameters, on_done)
         self.jobs.append(job)
-        if self._operation is None and not self._ticking:
+        if steps is not None:
+            job.progress, job.message = progress, message
+            job._steps = steps
+            job.state = "running"
+        elif self._operation is None and not self._ticking:
             self._start_job(job)
         self.redraw_ui()
         return job
@@ -566,6 +576,47 @@ class JobRuntime:
         bpy.app.translations.unregister(self._translation_key)
         self._registered = False
 
+    @staticmethod
+    def _parameters(value):
+        if not isinstance(value, dict):
+            raise TypeError("Job parameters must be a dict")
+        return json.loads(json.dumps(value, allow_nan=False))
+
+    def _step_job(self, job):
+        operator = job._operator
+        try:
+            step = operator._step(job._steps) if operator is not None else next(job._steps)
+        except StopIteration as stop:
+            job._steps = None
+            if job.result is not None:
+                self._finish_job(job, job._status)
+            else:
+                job.parameters = self._parameters(stop.value)
+                job.state, job.progress = "queued", 0.0
+                job.message = operator.starting_message if operator is not None else "Job queued"
+            return
+        job.progress, job.message = self._progress(step)
+
+    @staticmethod
+    def _progress(step):
+        progress, message = step
+        if not isinstance(message, str) or not 0 <= progress <= 1:
+            raise ValueError("Expected (progress between 0 and 1, message)")
+        return progress, message
+
+    def _start_response(self, job, status):
+        job.result = JobResult._from_status({
+            **status, "directory": status.get("directory") or job._directory,
+            "job_id": status.get("job_id") or job._job_id,
+        })
+        if job._operator is None:
+            self._finish_job(job, status)
+            return
+        job._steps = job._operator._apply_result(job.result)
+        job.state, job.progress = "running", 0.0
+        job.phase, job.message_args = None, {}
+        self._step_job(job)
+
     def _finish_job(self, job, status):
         if job.done or job._finishing:
             return
@@ -574,12 +625,18 @@ class JobRuntime:
         job.error = str(status.get("error") or "")
         try:
             if job.state == "succeeded":
-                job.result = JobResult._from_status({
-                    **status, "directory": status.get("directory") or job._directory,
-                    "job_id": status.get("job_id") or job._job_id,
-                })
                 job.progress = 1.0
-            if job._on_done is not None:
+            else:
+                job.result = None
+            if job._steps is not None:
+                try:
+                    job._steps.close()
+                except Exception as error:
+                    job.state, job.error = "failed", str(error)
+                job._steps = None
+            if job._operator is not None:
+                job._operator._complete(job)
+            elif job._on_done is not None:
                 job._on_done(job)
             elif job.state == "failed":
                 report_failure("Job failed", job.name, job.error)
@@ -588,7 +645,7 @@ class JobRuntime:
             logging.getLogger(__name__).exception("Job completion failed: %s", job.name)
         finally:
             self._release(job._job_id)
-            job._on_done = None
+            job._on_done = job._operator = None
             if job in self.jobs:
                 self.jobs.remove(job)
             job.done = True
@@ -604,7 +661,7 @@ class JobRuntime:
         if not job.cancellable or job.cancelled:
             return
         job.cancelled = True
-        if job._job_id:
+        if job._job_id and job._steps is None:
             try:
                 self.server.cancel(job._job_id)
             except (OSError, RuntimeError) as error:
@@ -615,71 +672,85 @@ class JobRuntime:
         for job in tuple(self.jobs):
             self.cancel_job(job)
 
-    def _tick(self):
+    def _tick(self, *, poll_server=True):
         if self._ticking or self._closing:
             return
         self._ticking = True
         try:
-            try:
-                self.server.poll(available=self._config.environment_ready(self.root()))
-            except (OSError, RuntimeError) as error:
-                self.server.snapshot = {"state": "ERROR", "message": str(error)}
-                if self._operation is not None:
-                    self._operation.state, self._operation.error = "failed", str(error)
-                    self._finish_operation(self._operation)
-                for job in tuple(self.jobs):
-                    self._finish_job(job, {"state": "failed", "error": str(error)})
-                return
-            if self._operation is not None and self._operation.name == "start":
-                self._poll_operation()
-                if self._operation is not None:
-                    return
+            remote = []
             for job in tuple(self.jobs):
                 if job.done:
                     continue
-                if not job._job_id and not job._status:
+                if job._steps is None:
+                    remote.append(job)
+                    continue
+                try:
                     if job.cancelled:
                         self._finish_job(job, {"state": "cancelled"})
-                        continue
-                    self._start_job(job)
-                try:
-                    status = job._status or self.server.status(job._job_id)
-                    state = status.get("state", "queued")
-                    job._update(status)
-                    if state in TERMINAL_STATES:
-                        job._status = status
-                        if state == "succeeded" and not job.cancelled and self.jobs[0] is not job:
-                            continue
-                        self._finish_job(job, status)
                     else:
-                        job.state = "queued" if state == "queued" else "running"
+                        self._step_job(job)
                 except Exception as error:
                     self._finish_job(job, {"state": "failed", "error": str(error)})
-            self._poll_operation()
+            if poll_server and (remote or self._operation or not self.jobs):
+                self._poll_remote(remote)
         finally:
             self._ticking = False
             self.redraw_ui()
 
+    def _poll_remote(self, jobs):
+        try:
+            self.server.poll(available=self._config.environment_ready(self.root()))
+        except (OSError, RuntimeError) as error:
+            self.server.snapshot = {"state": "ERROR", "message": str(error)}
+            if self._operation is not None:
+                self._operation.state, self._operation.error = "failed", str(error)
+                self._finish_operation(self._operation)
+            for job in tuple(self.jobs):
+                self._finish_job(job, {"state": "failed", "error": str(error)})
+            return
+        if self._operation is not None and self._operation.name == "start":
+            self._poll_operation()
+            if self._operation is not None:
+                return
+        for job in jobs:
+            if job.done:
+                continue
+            if not job._job_id and not job._status:
+                if job.cancelled:
+                    self._finish_job(job, {"state": "cancelled"})
+                    continue
+                self._start_job(job)
+            try:
+                status = job._status or self.server.status(job._job_id)
+                state = status.get("state", "queued")
+                job._update(status)
+                if state in TERMINAL_STATES:
+                    job._status = status
+                    if state == "succeeded" and not job.cancelled and self.jobs[0] is not job:
+                        continue
+                    if state == "succeeded" and not job.cancelled:
+                        self._start_response(job, status)
+                    else:
+                        self._finish_job(job, status)
+                else:
+                    job.state = "queued" if state == "queued" else "running"
+            except Exception as error:
+                self._finish_job(job, {"state": "failed", "error": str(error)})
+        self._poll_operation()
+
     def draw_jobs(self, layout):
         """Draw all unfinished jobs in any developer-provided layout."""
         for job in self.jobs:
-            self._draw_job(layout, job)
-
-    def _draw_job(self, layout, job):
-        row = layout.row(align=True)
-        row.progress(factor=job.progress, type="BAR", text=job.text)
-        cancel = row.row(align=True)
-        cancel.enabled = not job.cancelled and job.cancellable
-        cancel.operator(f"{self.namespace}.cancel_job", text="", icon="X").job_id = job.id
-
-    def _first_running_job(self):
-        return next((job for job in self.jobs
-                     if job.state == "running" and not job.done), None)
+            row = layout.row(align=True)
+            row.progress(factor=job.progress, type="BAR", text=job.text)
+            cancel = row.row(align=True)
+            cancel.enabled = not job.cancelled and job.cancellable
+            cancel.operator(f"{self.namespace}.cancel_job", text="", icon="X").job_id = job.id
 
     def _status_bar_item(self):
-        job = self._first_running_job()
-        if job is not None:
-            return job
+        """Show the oldest unfinished job, then any maintenance operation."""
+        if self.jobs:
+            return self.jobs[0]
         operation = self._operation
         if operation is not None and not operation.done and operation.name in MAINTENANCE_MESSAGES:
             return operation
@@ -820,5 +891,11 @@ class JobRuntime:
             self._closing = False
 
     def _poll_server(self):
-        self._tick()
+        now = monotonic()
+        poll_server = now >= self._next_poll
+        if poll_server:
+            self._next_poll = now + 0.25
+        self._tick(poll_server=poll_server)
+        if any(job._steps is not None for job in self.jobs):
+            return 0.01
         return 0.25 if self.jobs or self._operation is not None else 1.0

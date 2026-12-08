@@ -48,40 +48,41 @@ def test_invalid_progress_width(width):
         JobRuntime("test", server=__file__, environment={"python": "3.12"}, config={"progress_width": width})
 
 
-def test_status_bar_follows_first_running_job(job_runtime, blender):
+def test_status_bar_follows_first_job(job_runtime, blender):
     runtime = job_runtime
-    queued = runtime.submit("work")
     first = runtime.submit("work")
     second = runtime.submit("work")
-    runtime.server.states[queued._job_id] = {"state": "queued"}
-    runtime.server.states[first._job_id] = {"state": "running", "progress": .4,
-        "message": "Working {count}", "message_args": {"count": 3}}
+    runtime.server.states[first._job_id] = {"state": "queued", "message": "Waiting"}
+    runtime.server.states[second._job_id] = {"state": "running", "progress": .7, "message": "Second"}
     runtime._tick()
     bar = layout()
     runtime._status_bar_draw(SimpleNamespace(layout=bar), None)
-    bar.progress.assert_called_once_with(factor=.4, type="BAR", text="处理中 3")
-    assert bar.ui_units_x == 15
-    assert bar.operator.return_value.job_id == first.id
+    bar.progress.assert_called_once_with(factor=0, type="BAR", text="Waiting")
+    bar.operator.assert_not_called()
+    panel = layout()
+    runtime.draw_jobs(panel)
+    assert panel.progress.call_count == panel.operator.call_count == 2
+    assert panel.operator.return_value.job_id == second.id
 
-    first.cancel()
+    runtime.server.states[first._job_id] = {"state": "running", "progress": .4,
+        "message": "Working {count}", "message_args": {"count": 3}}
+    runtime._tick()
     bar.reset_mock()
     runtime._status_bar_draw(SimpleNamespace(layout=bar), None)
-    assert bar.progress.call_args.kwargs["text"] == "取消中"
-    assert not bar.enabled
+    bar.progress.assert_called_once_with(factor=.4, type="BAR", text="处理中 3")
+    assert bar.ui_units_x == 15
+    bar.operator.assert_not_called()
+    first.cancel()
+    assert runtime._status_bar_item().text == "取消中"
     runtime.server.states[first._job_id] = {"state": "cancelled"}
     runtime._tick()
     bar.reset_mock()
     runtime._status_bar_draw(SimpleNamespace(layout=bar), None)
-    assert bar.operator.return_value.job_id == second.id
-
-    all_jobs = layout()
-    runtime.draw_jobs(all_jobs)
-    assert all_jobs.progress.call_count == 2
+    bar.progress.assert_called_once_with(factor=.7, type="BAR", text="Second")
+    bar.operator.assert_not_called()
     runtime.server.states[second._job_id] = {"state": "cancelled"}
     runtime._tick()
-    bar.reset_mock()
-    runtime._status_bar_draw(SimpleNamespace(layout=bar), None)
-    bar.row.assert_not_called()
+    assert runtime._status_bar_item() is None
 
 
 def test_register_unregister_owns_one_header_callback(job_runtime, blender, monkeypatch):

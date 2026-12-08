@@ -42,6 +42,8 @@ class Job:
     _directory: str = ""
     _status: dict = field(default_factory=dict)
     _finishing: bool = False
+    _steps: object = None
+    _operator: object = None
 
     @property
     def cancellable(self):
