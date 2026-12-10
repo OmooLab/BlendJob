@@ -29,7 +29,7 @@ class ServerTest(unittest.TestCase):
         release_first = threading.Event()
         order = []
 
-        @server.job("example")
+        @server.function
         def example(_context, parameters):
             order.append(parameters["name"])
             if parameters["name"] == "first":
@@ -52,7 +52,7 @@ class ServerTest(unittest.TestCase):
         release_first = threading.Event()
         executed = []
 
-        @server.job("example")
+        @server.function
         def example(_context, parameters):
             executed.append(parameters["name"])
             if parameters["name"] == "first":
@@ -72,7 +72,7 @@ class ServerTest(unittest.TestCase):
     def test_job_has_opaque_directory_and_progress(self):
         server = JobServer("Test", root=self.root)
 
-        @server.job("example")
+        @server.function
         def example(context, _parameters):
             context.progress(0.5, "Half way")
             return {"value": 42}
@@ -86,7 +86,7 @@ class ServerTest(unittest.TestCase):
             set(status),
             {
                 "job_id",
-                "job_type",
+                "function",
                 "state",
                 "progress",
                 "message",
@@ -103,7 +103,7 @@ class ServerTest(unittest.TestCase):
     def test_handler_details_and_traceback_stay_in_job_log(self):
         server = JobServer("Test", root=self.root)
 
-        @server.job("broken")
+        @server.function
         def broken(context, _parameters):
             context.log("Loading detailed input")
             raise ValueError("broken input")
@@ -145,7 +145,7 @@ class ServerTest(unittest.TestCase):
                 events.append("close")
 
         server = JobServer("Test", root=self.root)
-        server.add_resource("example", Resource())
+        server.resource("example")(lambda _: Resource())
         self.assertTrue(server.clear_resource("example"))
         server.close()
         self.assertEqual(events, ["clear", "close"])
@@ -160,9 +160,9 @@ class ServerTest(unittest.TestCase):
                 events.append("close")
 
         server = JobServer("Test", root=self.root)
-        server.add_resource("example", Resource())
+        server.resource("example")(lambda _: Resource())
 
-        @server.job("example")
+        @server.function
         def example(context, _parameters):
             started.set()
             release.wait(1.0)
@@ -184,7 +184,7 @@ class ServerTest(unittest.TestCase):
     def test_closed_server_rejects_new_jobs(self):
         server = JobServer("Test", root=self.root)
 
-        @server.job("example")
+        @server.function
         def example(_context, _parameters):
             pass
 

@@ -69,6 +69,18 @@ class EnvironmentInstallationTest(unittest.TestCase):
         }
 
 
+    def test_python_only_environment_skips_package_installation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                patch.object(self.installer, "install_uv", return_value=root / "uv"),
+                patch.object(self.installer, "install_python_environment"),
+                patch.object(self.installer, "install_packages") as install_packages,
+            ):
+                self.installer.install(root, {"python": "3.12"}, root / "status.json")
+            install_packages.assert_not_called()
+            assert json.loads((root / "manifest.json").read_text("utf-8"))["packages"] == []
+
     def test_install_writes_manifest_from_environment_hash(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -5,10 +5,10 @@ Create one runtime in the extension’s root `__init__.py` and share it across o
 ```python
 from blendjob import JobRuntime
 
-runtime = JobRuntime("example_job", environment={"python": "3.12"})
+runtime = JobRuntime("example_job")
 ```
 
-The first argument prefixes built-in operators such as `example_job.setup_server`. Files go in `.example_job` under the user’s home directory by default.
+Choose a lowercase ASCII identifier for the namespace. It prefixes built-in operators such as `example_job.cancel_job`. This configuration runs local tasks with Blender’s Python. Add `environment` for server calls. Server storage defaults to `.example_job` in the user’s home directory.
 
 ## Status bar progress width
 
@@ -17,14 +17,13 @@ If a long progress message gets cut off, use `config` to widen the progress bar.
 ```python
 runtime = JobRuntime(
     "example_job",
-    environment={"python": "3.12"},
-    config={"progress_width": 24},
+    config={"progress_width": 24, "progress_cursor": False},
 )
 ```
 
 `progress_width` defaults to `15` Blender UI units (`ui_units_x`). It accepts any positive finite number, including fractional values.
 
-Reload the extension and run the [progress and cancellation example](server-jobs.md). The status bar at the bottom of Blender now reserves 24 UI units for progress. In the sidebar, the panel layout determines the width of the bars drawn by `runtime.draw_jobs(layout)`.
+`progress_cursor` defaults to `True`. Set it to `False` to keep the normal cursor. The panel layout determines the width of `runtime.draw_jobs(layout)`.
 
 ## Locate the server
 
@@ -54,10 +53,10 @@ Setup and migration use the paths in [Environment and storage](environment.md). 
 | Method | Action |
 | --- | --- |
 | `runtime.start()` | Start the server |
-| `runtime.stop()` | Cancel jobs and stop the server |
-| `runtime.restart()` | Cancel jobs and restart the server |
+| `runtime.stop()` | Cancel tasks using the server and stop the server |
+| `runtime.restart()` | Cancel tasks using the server and restart the server |
 | `runtime.setup(target=None, mirror=False, online=True)` | Install the environment; defaults to the configured storage directory |
-| `runtime.migrate(target)` | Cancel jobs, stop the server, and move storage |
+| `runtime.migrate(target)` | Cancel tasks using the server, stop the server, and move storage |
 | `runtime.clear_storage(runtime.root())` | Stop the server and permanently delete the installation folder. Use `example_job.clear_storage` for confirmation in the UI. |
 | `runtime.clear_resource("models")` | Release a server resource |
 | `runtime.preview_files()` | Preview job files available for cleanup |

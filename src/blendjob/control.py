@@ -117,7 +117,7 @@ class ControlService:
             self.publish(identifier, status)
             self.publish_server()
 
-        self.server.run_job(parameters["job_type"], parameters["parameters"], job_id=identifier,
+        self.server.run_job(parameters["function"], parameters["parameters"], job_id=identifier,
                             cancel_check=lambda: self.cancelled(identifier), progress=progress)
 
     def maintenance(self, identifier, action, parameters):

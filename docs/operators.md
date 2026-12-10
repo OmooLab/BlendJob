@@ -1,65 +1,51 @@
-# Operator 参数与返回值
+# 编写任务
 
-`JobOperator` 默认把 Operator 属性作为任务参数发送给服务器。任务成功后，`response()` 在 Blender 主线程读取返回值。
+从当前 Runtime 取得 `runtime.JobOperator`，放在 `bpy.types.Operator` 前面。Blender 属性直接从 `self` 读取。`run(context)` 必须是生成器，本地和后台步骤可以任意交替。
 
-## 在对话框中编辑参数
+```python
+class DoubleTwice(runtime.JobOperator, bpy.types.Operator):
+    bl_idname = "example_job.double_twice"
+    bl_label = "Double Twice"
+    cancel_on_escape = True
 
-快速开始中的 `value` 默认值为 21。在根目录的 `__init__.py` 中，给 `DoubleValue` 加上下面两个方法，点击按钮时就能输入数字。
+    value: bpy.props.IntProperty(default=21)
+
+    @classmethod
+    def poll(cls, context):
+        return runtime.can_submit()
+
+    def run(self, context):
+        value = self.value
+        yield 0.0, "Reading input"
+        first = yield from self.call("double", {"value": value})
+        second = yield from self.call("double", {"value": first.value})
+        return f"Result: {second.value}"
+```
+
+配合[快速开始](getting-started.md)的 `double`，默认输入依次得到 42 和 84。纯本地任务只需 `yield` 进度，是否可用取决于业务条件。
+
+| `run` 中的写法 | 含义 |
+| --- | --- |
+| `yield fraction, message` | 进度在 0 到 1 之间，消息为字符串 |
+| `result = yield from self.call(name, parameters)` | 等待后台函数成功后取得 `JobResult`，参数默认为空字典 |
+| `return` 或自然结束 | 成功结束 |
+| `return "Done"` | 成功并显示信息 |
+| `raise ValueError("...")` | 失败并报告错误 |
+
+## 交互与执行
+
+`poll` 控制可用性，`invoke` 负责确认、参数对话框或启动前检查。需要确认时，可在上面的类中加入以下方法。
 
 ```python
 def invoke(self, context, event):
-    return context.window_manager.invoke_props_dialog(self)
-
-
-def draw(self, context):
-    self.layout.prop(self, "value")
+    if not bpy.data.is_saved:
+        self.report({"WARNING"}, "Save the file first")
+        return {"CANCELLED"}
+    return context.window_manager.invoke_confirm(self, event)
 ```
 
-在 `draw_menu()` 的 `if runtime.can_submit():` 分支内，绘制按钮前设置调用方式。
+直接启动时从 `invoke` 返回 `self.execute(context)`。`EXEC_DEFAULT` 会跳过 `invoke`，因此每条调用路径都需要的校验应放在 `poll` 或 `run`。Blender 状态集合只用于交互入口。`run` 的返回值限字符串或 `None`。框架管理 `execute`、`modal`、`cancel`，子类覆盖其中任何一个都会在定义时抛出 `TypeError`。
 
-```python
-self.layout.operator_context = "INVOKE_DEFAULT"
-self.layout.operator(DoubleValue.bl_idname)
-```
+## 目标与资源
 
-重新加载扩展，打开 **物体 → Double Value**，输入 7 并确认。看到 `Result: 14` 就说明参数和结果都传对了。
-
-## 参数传递与结果读取
-
-1. `value` 是 Operator 的属性。默认的 `request()` 把它变成 `{"value": 7}`。
-2. `job_type = "double"` 对应服务器的 `@server.job("double")`。函数返回 `{"value": 14}`。
-3. Blender 在主线程调用 `response()`。其中 `result.value` 是整个字典，`result.value["value"]` 才是数字 14。
-
-## 自定义 request()
-
-如果想计算当前帧的两倍，在原来的 `DoubleValue` 中用这个方法替换 `value` 属性。
-
-```python
-def request(self, context):
-    return {"value": context.scene.frame_current}
-```
-
-跳到第 30 帧再点击按钮，会得到 60。把 Blender 数据转成数字、字符串或列表后再发给服务器。
-
-## 处理文件
-
-如果[服务器返回文件](server-jobs.md)，例如 `{"image": "resized.png"}`，用返回字典的键找到本次任务的文件。
-
-```python
-def response(self, context, result):
-    image = bpy.data.images.load(str(result.file("image")))
-    return f"Loaded {image.name}"
-```
-
-## 清理临时输入文件
-
-`cleanup()` 在成功、失败和取消后执行，适合删除 Operator 为这次调用创建的临时文件：
-
-```python
-def cleanup(self):
-    path = getattr(self, "_temporary_input", None)
-    if path is not None:
-        path.unlink(missing_ok=True)
-```
-
-只把本次 `request()` 创建的临时文件路径存入 `self._temporary_input`。
+第一次暂停前保存选择和输入。等待期间用户可以切换对象、删除数据或关闭窗口。写回前重新检查目标。临时文件适合用 `with` 包住整段调用，跨方法持有的资源可在 `cleanup(self)` 中释放。详见[取消与错误处理](errors.md)。

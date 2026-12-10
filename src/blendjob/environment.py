@@ -8,15 +8,6 @@ import sys
 from pathlib import Path
 
 
-ENVIRONMENT_SCHEMA = 1
-
-
-BASE_PACKAGES = (
-    "fastapi==0.139.2",
-    "uvicorn==0.51.0",
-)
-
-
 def normalized_environment(environment):
     """Validate and normalize a public Environment dictionary."""
     if not isinstance(environment, dict):
@@ -44,11 +35,7 @@ def normalized_environment(environment):
 
 def environment_digest(environment):
     payload = json.dumps(
-        {
-            "schema": ENVIRONMENT_SCHEMA,
-            "base_packages": BASE_PACKAGES,
-            "environment": normalized_environment(environment),
-        },
+        normalized_environment(environment),
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
@@ -70,7 +57,7 @@ def resolved_packages(environment):
         platform_name(),
         platform_packages.get("default", ()),
     )
-    return [*BASE_PACKAGES, *environment["packages"], *selected]
+    return [*environment["packages"], *selected]
 
 
 def environment_python(root):

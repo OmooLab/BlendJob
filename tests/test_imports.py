@@ -24,11 +24,11 @@ assert JobServer is sys.modules['blendjob.server'].JobServer
 assert 'fastapi' not in sys.modules
 assert 'bpy' not in sys.modules
 other = JobRuntime('other', server=sys.argv[2] + ':server', root=Path(sys.argv[3]), environment={'python': '3.12'})
-assert runtime.JobOperator.job_runtime is runtime
-assert other.JobOperator.job_runtime is other
+assert runtime.JobOperator._runtime is runtime
+assert other.JobOperator._runtime is other
 assert runtime.JobOperator is not other.JobOperator
 assert not hasattr(runtime, 'operator_base')
-assert runtime.config == {'progress_width': 15}
+assert runtime.config == {'progress_width': 15, 'progress_cursor': True}
 assert runtime.config is not other.config
 assert not hasattr(runtime, 'progress_width')
 assert not hasattr(runtime.JobOperator, 'controller')

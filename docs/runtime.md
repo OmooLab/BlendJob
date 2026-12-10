@@ -5,10 +5,10 @@
 ```python
 from blendjob import JobRuntime
 
-runtime = JobRuntime("example_job", environment={"python": "3.12"})
+runtime = JobRuntime("example_job")
 ```
 
-第一个参数决定内建 Operator 的前缀，例如 `example_job.setup_server`。默认存储目录是用户主目录下的 `.example_job`。
+命名空间使用小写 ASCII 标识符，决定内置 Operator 的前缀，如 `example_job.cancel_job`。这个配置使用 Blender 自带的 Python 运行本地任务。需要后台调用时再加 `environment`，服务器默认存储目录为用户主目录下的 `.example_job`。
 
 ## 状态栏进度条宽度
 
@@ -17,14 +17,13 @@ runtime = JobRuntime("example_job", environment={"python": "3.12"})
 ```python
 runtime = JobRuntime(
     "example_job",
-    environment={"python": "3.12"},
-    config={"progress_width": 24},
+    config={"progress_width": 24, "progress_cursor": False},
 )
 ```
 
 `progress_width` 默认是 `15`，单位为 Blender 界面单位（`ui_units_x`），可以填大于零的有限数值，包括小数。
 
-重新加载扩展，运行[进度与取消示例](server-jobs.md)。Blender 底部状态栏会为进度条留出 24 个界面单位。侧栏中 `runtime.draw_jobs(layout)` 绘制的进度条宽度由面板布局决定。
+`progress_cursor` 默认为 `True`，设为 `False` 可保留普通光标。侧栏中 `runtime.draw_jobs(layout)` 的宽度由面板布局决定。
 
 ## 定位服务器入口
 
@@ -54,10 +53,10 @@ runtime = JobRuntime(
 | 方法 | 用途 |
 | --- | --- |
 | `runtime.start()` | 启动服务器 |
-| `runtime.stop()` | 取消任务并停止服务器 |
-| `runtime.restart()` | 取消任务并重启服务器 |
+| `runtime.stop()` | 取消使用服务器的任务并停止服务器 |
+| `runtime.restart()` | 取消使用服务器的任务并重启服务器 |
 | `runtime.setup(target=None, mirror=False, online=True)` | 安装环境，默认使用配置的存储目录 |
-| `runtime.migrate(target)` | 取消任务、停止服务器并迁移目录 |
+| `runtime.migrate(target)` | 取消使用服务器的任务、停止服务器并迁移目录 |
 | `runtime.clear_storage(runtime.root())` | 停止服务器并永久删除整个安装目录。界面中优先用带确认框的 `example_job.clear_storage` |
 | `runtime.clear_resource("models")` | 释放服务器资源 |
 | `runtime.preview_files()` | 预览可清理的任务文件 |

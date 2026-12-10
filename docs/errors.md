@@ -1,67 +1,39 @@
-# 错误处理
+# 取消与错误处理
 
-## 默认错误提示
+## Operator
 
-把快速开始里 `server/__init__.py` 的 `double` 改成下面这样，传入负数时抛出异常。
+用户可以点击任务行的 ×，或在启用 `cancel_on_escape = True` 后按 Esc。BlendJob 在本地步骤间处理取消，后台函数在 `context.check_cancelled()` 处响应。已写入的 Blender 数据需要由扩展决定是否还原。
 
-```python
-@server.job("double")
-def double(context, parameters):
-    value = parameters["value"]
-    if value < 0:
-        raise ValueError("数值必须大于或等于 0")
-    return {"value": value * 2}
-```
-
-在根目录的 `__init__.py` 中，把整个 `DoubleValue` 类换成下面这段。这里直接调用 `submit()`，这样就能看到默认的失败弹窗。
+本地抛出异常或后台调用失败时，BlendJob 结束任务并通过 Operator 报错。后台失败会关闭生成器，只有成功时才会执行调用后的普通语句。将必需的清理放入 `finally`、`with` 或 `cleanup(self)`。
 
 ```python
-class DoubleValue(bpy.types.Operator):
-    bl_idname = "example_job.double_value"
-    bl_label = "Double Value"
-
-    def execute(self, context):
-        runtime.submit("double", {"value": -1})
-        return {"FINISHED"}
+def run(self, context):
+    scene = context.scene
+    original = scene.frame_current
+    try:
+        for index in range(10):
+            scene.frame_set(original + index)
+            yield (index + 1) / 10, "Inspecting frames"
+    finally:
+        scene.frame_set(original)
 ```
 
-重新加载扩展，点 **Double Value**。弹窗标题是「任务失败」，内容是「数值必须大于或等于 0」。快速开始原来的 `JobOperator` 则会通过 `self.report()` 显示错误。
+任务成功、失败或取消后，`cleanup(self)` 都会执行一次。初始化尚未完成也可能失败，清理时检查资源是否已经创建。
 
-## 自定义错误回调
+## 直接提交与维护操作
 
-传入 `on_done` 后，由回调负责提示。把上面 `execute()` 里的 `runtime.submit(...)` 一行换成下面这段，保留最后的 `return`，重新加载后再点按钮。错误会打印到控制台。
+名称、参数或运行状态无效时，`runtime.submit(...)` 会立即抛出异常。已接收任务的失败由 `on_done(job)` 处理，未提供回调时由 BlendJob 提示。安装等操作的回调接收 `operation`，同样读取 `state` 和 `error`。
 
 ```python
 def on_done(job):
     if job.state == "failed":
         print(job.error)
-    elif job.state == "succeeded":
-        print(job.result.value["value"])
 
 
-runtime.submit("double", {"value": -1}, on_done=on_done)
-```
-
-安装服务器时，回调收到的是 `Operation`，同样通过 `state` 和 `error` 读取失败原因。下面的例子在尚未安装环境时运行。
-
-```python
-def on_setup_done(operation):
-    if operation.state == "failed":
-        print(operation.error)
-
-
-runtime.setup(on_done=on_setup_done)
-```
-
-## 捕获提交时的错误
-
-任务名里有空格，`submit()` 会当场抛出异常。此时任务还没创建。
-
-```python
 try:
-    runtime.submit("double value", {"value": 21})
-except ValueError as error:
+    runtime.submit("double", {"value": 21}, on_done=on_done)
+except (TypeError, ValueError, RuntimeError) as error:
     print(error)
 ```
 
-安装失败先看存储目录的 `install.log`。任务失败时，从 `server.log` 找到任务 ID，再打开 `jobs/<任务 ID>/job.log` 查看完整调用栈。
+安装失败查看 `install.log`，启动问题查看 `server.log`。用其中的调用 ID 定位 `jobs/<job-id>/job.log` 中的完整调用栈。详见[存储目录](environment.md)。

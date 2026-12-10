@@ -1,6 +1,6 @@
 # Environment 与存储
 
-BlendJob 为 Server 管理独立 Python Environment。Blender 进程保持轻量，任务依赖集中声明在 Runtime 配置中。
+扩展随包提供零依赖的 BlendJob wheel。本地任务直接使用 Blender 的 Python，只有后台调用需要安装独立环境。
 
 ## 扩展启用时找不到 blendjob
 
@@ -10,10 +10,10 @@ BlendJob 为 Server 管理独立 Python Environment。Blender 进程保持轻量
 python -m pip download blendjob --only-binary=:all: --no-deps -d wheels
 ```
 
-打开 ZIP，确认 `wheels/` 与 `blender_manifest.toml` 在同一层。把下载文件的完整名称复制到 Manifest 的 `wheels` 列表中。例如文件名为 `blendjob-0.1.30-py3-none-any.whl` 时，写成下面这样。
+将 `wheels/` 和 `blender_manifest.toml` 一起放在 ZIP 根目录，在 Manifest 里填写下载到的完整文件名。
 
 ```toml
-wheels = ["./wheels/blendjob-0.1.30-py3-none-any.whl"]
+wheels = ["./wheels/blendjob-<version>-py3-none-any.whl"]
 ```
 
 启用扩展时 Blender 加载这个 wheel。点击「设置服务器」时，BlendJob 再安装服务器代码需要的依赖。
@@ -38,11 +38,11 @@ environment = {
 - `packages`：所有平台安装的业务依赖
 - `platform_packages`：为 `windows`、`macos` 或 `linux` 选择的依赖；缺少平台项时使用 `default`
 
-BlendJob 会加入运行 Job Server 所需的 FastAPI 与 Uvicorn。随 Extension 分发的 BlendJob wheel 同时提供 Blender Client 与 Server Runtime，因此业务依赖列表专注于项目自己的 packages。
+将字典传给 `JobRuntime("example_job", environment=environment)`，依赖列表只需声明后台函数用到的包。
 
 ## 安装 Environment
 
-`runtime.register()` 提供安装 Operator：
+配置 `environment` 后，`runtime.register()` 提供安装 Operator。
 
 `<namespace>.setup_server` 打开设置窗口，通过「Use China Mirror」选择下载源。默认使用官方 uv、Python 与 PyPI；启用镜像后使用 OmooLab R2 的 uv、Python 镜像与清华 PyPI。
 

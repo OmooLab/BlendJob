@@ -1,65 +1,51 @@
-# Operator Parameters and Return Values
+# Writing tasks
 
-By default, `JobOperator` sends operator properties as job parameters. On success, `response()` receives the result on Blender’s main thread.
+Inherit from the current runtime’s `runtime.JobOperator` before `bpy.types.Operator`. Read Blender properties directly from `self`. Implement `run(context)` as a generator and interleave local work with server calls as needed.
 
-## Edit parameters in a dialog
+```python
+class DoubleTwice(runtime.JobOperator, bpy.types.Operator):
+    bl_idname = "example_job.double_twice"
+    bl_label = "Double Twice"
+    cancel_on_escape = True
 
-The quickstart sets `value` to 21. Add these methods to `DoubleValue` in the root `__init__.py` to ask for a number on each click.
+    value: bpy.props.IntProperty(default=21)
+
+    @classmethod
+    def poll(cls, context):
+        return runtime.can_submit()
+
+    def run(self, context):
+        value = self.value
+        yield 0.0, "Reading input"
+        first = yield from self.call("double", {"value": value})
+        second = yield from self.call("double", {"value": first.value})
+        return f"Result: {second.value}"
+```
+
+With the [quick start](getting-started.md) implementation of `double`, the default input produces 42 and then 84. Local tasks only need progress yields. Gate them on their own prerequisites.
+
+| Inside `run` | Meaning |
+| --- | --- |
+| `yield fraction, message` | A number from 0 to 1 and a string message. |
+| `result = yield from self.call(name, parameters)` | Resume with a `JobResult` on success. Parameters default to an empty dictionary. |
+| `return` or fall through | Finish successfully. |
+| `return "Done"` | Finish and report an informational message. |
+| `raise ValueError("...")` | Fail and report an error. |
+
+## Interaction and execution
+
+Use `poll` for availability and `invoke` for confirmation, a properties dialog or interactive checks. Add this method to the class above to ask for confirmation.
 
 ```python
 def invoke(self, context, event):
-    return context.window_manager.invoke_props_dialog(self)
-
-
-def draw(self, context):
-    self.layout.prop(self, "value")
+    if not bpy.data.is_saved:
+        self.report({"WARNING"}, "Save the file first")
+        return {"CANCELLED"}
+    return context.window_manager.invoke_confirm(self, event)
 ```
 
-In the `if runtime.can_submit():` branch of `draw_menu()`, set the invocation mode before drawing the button.
+To start immediately, return `self.execute(context)` from `invoke`. `EXEC_DEFAULT` skips `invoke`, so put mandatory checks in `poll` or `run`. Blender status sets belong in interaction methods. Return only a string or `None` from `run`. Overriding `execute`, `modal` or `cancel` raises `TypeError` at class definition time.
 
-```python
-self.layout.operator_context = "INVOKE_DEFAULT"
-self.layout.operator(DoubleValue.bl_idname)
-```
+## Targets and resources
 
-Reload the extension, choose **Object → Double Value**, enter 7 and confirm. Blender should report `Result: 14`.
-
-## Passing arguments and reading results
-
-1. The default `request()` reads the operator property and sends `{"value": 7}`.
-2. The operator’s `job_type = "double"` selects `@server.job("double")`, which returns `{"value": 14}`.
-3. Blender calls `response()` on the main thread. `result.value` is the whole dictionary. `result.value["value"]` is the number 14.
-
-## Custom request()
-
-Start with the original `DoubleValue` and replace its `value` property with this method.
-
-```python
-def request(self, context):
-    return {"value": context.scene.frame_current}
-```
-
-Go to frame 30 and click the button to get 60. Convert Blender data to numbers, strings or lists before submission.
-
-## Work with files
-
-If the [server returns a file](server-jobs.md) such as `{"image": "resized.png"}`, use the dictionary key to locate it in the job directory.
-
-```python
-def response(self, context, result):
-    image = bpy.data.images.load(str(result.file("image")))
-    return f"Loaded {image.name}"
-```
-
-## Clean up invocation resources
-
-`cleanup()` runs after success, failure, and cancellation. Use it for temporary files created by this Operator invocation:
-
-```python
-def cleanup(self):
-    path = getattr(self, "_temporary_input", None)
-    if path is not None:
-        path.unlink(missing_ok=True)
-```
-
-Set `self._temporary_input` only for a temporary file created by this invocation’s `request()`.
+Capture selection and inputs before the first suspension. Users can switch objects, delete data or close a window while waiting. Recheck targets before applying results. Keep temporary files alive with a `with` block around the call. Release resources shared across methods in `cleanup(self)`. See [Cancellation and errors](errors.md).

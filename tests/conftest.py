@@ -11,8 +11,8 @@ def job_runtime(tmp_path, monkeypatch):
     entrypoint.touch()
     runtime = JobRuntime("test", server=f"{entrypoint}:server", root=tmp_path / "storage", environment={"python": "3.12"})
     monkeypatch.setattr(runtime._config, "environment_ready", Mock(return_value=True))
-    monkeypatch.setattr(runtime, "enable", Mock())
-    monkeypatch.setattr(runtime, "redraw_ui", Mock())
+    monkeypatch.setattr(runtime, "_ensure_timer", Mock())
+    monkeypatch.setattr(runtime, "_redraw_ui", Mock())
     runtime.server = Mock(spec=ProcessServer)
     runtime.server.snapshot = {"state": "IDLE"}
     runtime.server.control = Mock(process=None, directory=tmp_path, sequence=0)

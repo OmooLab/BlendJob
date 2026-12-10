@@ -14,7 +14,7 @@ def runtime(tmp_path, monkeypatch):
     entrypoint.touch()
     runtime = JobRuntime("test", server=f"{entrypoint}:server", root=tmp_path, environment={"python": "3.12"})
     monkeypatch.setattr(runtime._config, "environment_ready", Mock(return_value=True))
-    monkeypatch.setattr(runtime, "redraw_ui", Mock())
+    monkeypatch.setattr(runtime, "_redraw_ui", Mock())
     monkeypatch.setitem(sys.modules, "bpy", SimpleNamespace(
         types=SimpleNamespace(Operator=type("Operator", (), {})),
         props=SimpleNamespace(StringProperty=Mock(), BoolProperty=Mock()),
@@ -35,10 +35,11 @@ def test_environment_and_maintenance_take_precedence(runtime, server_state):
     assert runtime.state() == ("OFFLINE" if server_state == "UNAVAILABLE" else server_state)
 
 
-def test_local_job_is_busy_until_released(runtime):
+@pytest.mark.parametrize("uses_server", [False, True])
+def test_only_server_work_marks_the_server_busy(runtime, uses_server):
     runtime.server.snapshot = {"state": "IDLE"}
-    runtime.jobs[:] = [SimpleNamespace(name="example")]
-    assert runtime.state() == "PROCESSING"
+    runtime.jobs[:] = [SimpleNamespace(uses_server=uses_server)]
+    assert runtime.state() == ("PROCESSING" if uses_server else "IDLE")
     runtime.server.snapshot["state"] = "STOPPING"
     assert runtime.state() == "STOPPING"
     runtime.server.snapshot["state"] = "IDLE"
@@ -63,7 +64,7 @@ def test_controls_and_operator_polls_agree(runtime, monkeypatch, state, actions)
     runtime.draw_server_controls(layout)
     drawn = {call.args[0].split(".")[-1] for call in layout.operator.call_args_list}
     assert drawn == actions | (set() if state == "UNAVAILABLE" else {"open_server_log"})
-    for cls in runtime.operator_classes():
+    for cls in runtime._control_classes():
         if hasattr(cls, "allowed_states"):
             assert cls.poll(None) == (cls.bl_idname.split(".")[-1] in actions)
     if state == "UNAVAILABLE":

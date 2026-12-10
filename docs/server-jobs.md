@@ -1,144 +1,44 @@
-# Server 与 Job
+# 后台函数
 
-`JobServer` 运行在独立 Python 进程中。项目通过装饰器注册 Handler，Handler 使用 `JobContext` 访问工作目录、进度、取消和 Resource。
-
-## 报告进度与响应取消
-
-在快速开始的 `server/__init__.py` 中替换 `double` 函数和它的装饰器。
+在 `server/__init__.py` 里创建 `JobServer`。`@server.function` 直接使用函数名。名称以小写字母开头，由小写字母、数字和分隔单词的单个下划线组成。每个函数名唯一，维护操作名由框架保留。
 
 ```python
-import time
+from blendjob import JobServer
+
+server = JobServer("Example")
 
 
-@server.job("double")
-def double(context, parameters):
-    for step in range(50):
-        context.check_cancelled()
-        time.sleep(0.1)
-        context.progress((step + 1) / 50, "Calculating")
-    return {"value": parameters["value"] * 2}
+@server.function
+def write_squares(context, parameters):
+    count = parameters["count"]
+    if count <= 0:
+        raise ValueError("Count must be positive")
+    output = context.directory / "squares.txt"
+    with output.open("w", encoding="utf-8") as stream:
+        for index in range(count):
+            if index % 1000 == 0:
+                context.check_cancelled()
+                context.progress(index / count, "Writing squares")
+            print(index * index, file=stream)
+    context.log(f"Wrote {count} lines")
+    return {"table": output.name, "count": count}
 ```
 
-重新加载扩展，让服务器读到新代码，再点 **Double Value**。状态栏的进度条会走五秒，最后显示 42。再运行一次，中途点 ×，下一次 `check_cancelled()` 就会结束计算。
-
-## JobContext
-
-Handler 常用的上下文成员如下：
-
-| 成员 | 用途 |
-| --- | --- |
-| `job_id` | 当前 Job 的唯一 ID |
-| `job_type` | 当前 Job 类型 |
-| `root` | Runtime 配置的持久根目录 |
-| `directory` | 当前 Job 的独立工作目录 |
-| `progress(value, message, **message_args)` | 发布 0.0–1.0 进度、消息模板与参数 |
-| `check_cancelled()` | 在安全检查点响应取消 |
-| `resource(name)` | 取得 Server Resource |
-| `log(message, level="INFO")` | 把 Handler 细节写入当前 Job 的 `job.log` |
-
-BlendJob 根据 Handler 的执行结果维护 `queued`、`running`、`cancelling`、`succeeded`、`failed` 和 `cancelled` 状态。
-
-## 进度与翻译
-
-Handler 使用英文消息模板，动态值作为关键字参数传入：
+在 Blender 端的 Operator 中使用以下方法。
 
 ```python
-context.progress(0.1, "Preparing image")
-context.progress(
-    0.5,
-    "Processing image {index}/{total}",
-    index=3,
-    total=6,
-)
-context.progress(1.0, "Processing complete")
+def run(self, context):
+    result = yield from self.call("write_squares", {"count": 10000})
+    bpy.data.texts.load(str(result.file("table")))
+    return f"Loaded {result.value['count']} rows"
 ```
 
-在插件的 `translations.py` 中维护同一份 Blender 翻译表：
+`parameters` 是 JSON 可序列化的字典，返回值也是 JSON 数据。路径用字符串，Blender 数据在主线程读写。后台入口在独立进程中加载，依赖放入 [Environment](environment.md)，入口及其导入模块应能独立加载。
 
-```python
-TRANSLATIONS = {
-    "zh_HANS": {
-        ("*", "Preparing image"): "正在准备图像",
-        ("*", "Processing image {index}/{total}"): "正在处理图像 {index}/{total}",
-        ("*", "Processing complete"): "处理完成",
-    },
-}
-```
+## 文件与上下文
 
-`"*"` 是 Blender 的默认翻译上下文。译文保留相同的参数名，例如 `{index}` 和 `{total}`。
-
-将翻译表注册合入插件已有的 `register()` 和 `unregister()`：
-
-```python
-import bpy
-
-from .translations import TRANSLATIONS
-
-
-def register():
-    bpy.app.translations.register(__package__, TRANSLATIONS)
-    # Register the add-on's classes and runtime here.
-
-
-def unregister():
-    # Unregister the runtime and classes here.
-    bpy.app.translations.unregister(__package__)
-```
-
-已有翻译表的插件直接添加词条即可。`JobRuntime` 使用 Blender 的 `pgettext_iface()`，显示时先翻译模板，再填入参数，跟随当前界面语言和界面翻译开关。
-
-固定文字直接传入；带参数的文字保持模板原样，把格式化留给 Runtime。首个运行任务显示在 Blender 状态栏，`runtime.draw_jobs(layout)` 显示完整任务列表，同一个 Job 的界面进度保持单调递增。
-
-## 响应取消
-
-在长任务的自然分段之间调用：
-
-```python
-for index, batch in enumerate(batches):
-    context.check_cancelled()
-    process(batch)
-    context.progress((index + 1) / len(batches), "Processing batches")
-```
-
-`check_cancelled()` 会结束 Handler，并将 Job 转为取消状态。把检查点放在批次之间、模型阶段之间或文件处理循环中，可以及时响应用户操作。
-
-## 返回普通结果
-
-Handler 可以返回任何可由 FastAPI 编码为 JSON 的值：
-
-```python
-return {
-    "vertices": 1280,
-    "duration": 1.42,
-}
-```
-
-Blender 侧通过 `result.value` 读取它。
-
-## 返回输出文件
-
-把输出写入 `context.directory`，并返回相对文件名：
-
-```python
-output = context.directory / "surface.npz"
-save_surface(output, vertices, faces)
-return {"surface": output.name}
-```
-
-Blender 侧使用：
-
-```python
-surface_path = result.file("surface")
-```
-
-这种方式让每次调用的文件保持独立，也让 Blender 在读取前验证文件属于当前 Job Directory。
-
-## 队列行为
-
-Job Server 使用单 Worker FIFO Queue。提交会立即返回 Job ID 和目录；空闲 Job 开始运行，其余 Job 按提交顺序排队。排队中与运行中的 Job 都可以接收取消请求。
-
-一个 Runtime 可以同时管理多个交互式调用，每次调用独立保存进度、结果与取消状态。成功结果按提交顺序在主线程应用。
-
-## 失败与日志
-
-Handler 抛出的异常会把 Job 标记为失败，并把简洁错误信息返回 Runtime。每个 `jobs/<job-id>/job.log` 保存该任务的生命周期、`context.log()` 细节与完整 traceback。`server.log` 只保留带时间、Job ID 与 Job Type 的排队、开始、成功、取消和失败主线，以及 Server 进程自身的输出。
+- `context.directory` 是本次调用的工作目录。`result.file("table")` 从返回字典取相对路径，检查文件存在且位于该目录内，返回 `Path`。
+- `context.root` 是持久存储目录。任务结束后工作目录可被清理，需长期保留的输出应在任务内复制到目标位置。
+- `context.job_id` 和 `context.function` 标识当前调用。`context.log(...)` 写入本次调用的 `job.log`。
+- `context.progress(...)` 发布进度。长循环应定期调用 `context.check_cancelled()`，让取消请求及时生效。
+- `context.resource(name)` 获取[共享资源](resources.md)。

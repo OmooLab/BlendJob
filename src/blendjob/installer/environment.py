@@ -435,12 +435,13 @@ def install(root, environment, status, source="official"):
         mirror=mirror,
     )
     packages = resolved_packages(environment)
-    install_packages(
-        [uv, "pip", "install", "--python", environment_python(root), *packages],
-        status,
-        environment=command_environment,
-        mirror=mirror,
-    )
+    if packages:
+        install_packages(
+            [uv, "pip", "install", "--python", environment_python(root), *packages],
+            status,
+            environment=command_environment,
+            mirror=mirror,
+        )
     write_status(status, 0.98, "Verifying installation")
     manifest.write_text(
         json.dumps(

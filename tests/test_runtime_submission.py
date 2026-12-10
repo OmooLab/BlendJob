@@ -54,7 +54,7 @@ def test_direct_submission_snapshots_parameters_and_completes_once(job_runtime):
     job = runtime.submit("generate_depth", parameters, on_done=callback)
     parameters["nested"].append(2)
     runtime.server.submit.assert_called_once_with("generate_depth", {"nested": [1]})
-    runtime.enable.assert_called_once()
+    runtime._ensure_timer.assert_called_once()
     runtime.server.states[job._job_id] = {"state": "succeeded", "result": {"depth": 42}}
     runtime._poll_server()
     assert job.done and job.result.value == {"depth": 42}
@@ -80,12 +80,17 @@ def test_invalid_submission_has_no_execution(job_runtime, name, parameters):
 def test_service_registration_validates_names():
     server = JobServer("Test")
     try:
+        def generate_depth(context, parameters):
+            return parameters
+
+        server.function(generate_depth)
+        assert server.handlers["generate_depth"] is generate_depth
+        with pytest.raises(ValueError, match="already registered"):
+            server.function(generate_depth)
         for name in ("setup", "clear_resource", "generate-depth"):
+            generate_depth.__name__ = name
             with pytest.raises(ValueError):
-                server.job(name)
-        handler = lambda context, parameters: parameters
-        server.job("generate_depth")(handler)
-        assert server.handlers["generate_depth"] is handler
+                server.function(generate_depth)
     finally:
         server.close()
 

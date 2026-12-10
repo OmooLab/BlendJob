@@ -1,4 +1,5 @@
 """Task names and handles owned by a runtime."""
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -14,9 +15,9 @@ BUILTIN_OPERATIONS = frozenset({
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
 
 
-def validate_job_name(name):
+def validate_function_name(name):
     if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name):
-        raise ValueError("Job name must use lowercase snake_case")
+        raise ValueError("Function name must use lowercase snake_case")
     return name
 
 
@@ -38,12 +39,19 @@ class Job:
     result: object = None
     error: str = ""
     cancelled: bool = False
+    _function: str = ""
+    _completed_calls: list = field(default_factory=list)
     _job_id: str = ""
     _directory: str = ""
     _status: dict = field(default_factory=dict)
     _finishing: bool = False
     _steps: object = None
     _operator: object = None
+
+    @property
+    def uses_server(self):
+        """Keep server results available until the entire generator finishes."""
+        return bool(self._function or self._completed_calls)
 
     @property
     def cancellable(self):
@@ -65,7 +73,15 @@ class Job:
         self.phase = status.get("phase")
 
     def cancel(self):
-        self._runtime.cancel_job(self)
+        if not self.cancellable or self.cancelled:
+            return
+        self.cancelled = True
+        if self._job_id and not self._status:
+            try:
+                self._runtime.server.cancel(self._job_id)
+            except (OSError, RuntimeError) as error:
+                logging.getLogger(__name__).warning("Could not request cancellation of %s: %s", self.name, error)
+        self._runtime._redraw_ui()
 
     def wait(self):
         """Drive the runtime in a standalone script or Blender background process."""
@@ -75,12 +91,15 @@ class Job:
             bpy = None
         if bpy is not None and not bpy.app.background:
             raise RuntimeError("Use on_done instead of wait() in Blender's interactive UI")
+        self._drive()
+        if self.state != "succeeded":
+            raise RuntimeError(self.error or "Job cancelled")
+        return self.result
+
+    def _drive(self):
         if self._runtime._ticking:
             raise RuntimeError("Cannot wait inside a runtime callback")
         while not self.done:
             self._runtime._tick()
-            if not self.done:
+            if not self.done and self._function:
                 time.sleep(0.05)
-        if self.state != "succeeded":
-            raise RuntimeError(self.error or "Job cancelled")
-        return self.result

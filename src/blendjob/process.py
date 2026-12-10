@@ -115,8 +115,8 @@ class ProcessServer:
             self.snapshot = {"state": "STOPPING" if action == "stop" else "STARTING"}
         return identifier
 
-    def submit(self, job_type, parameters):
-        identifier = self.control.send("job", job_type=job_type, parameters=parameters)
+    def submit(self, function, parameters):
+        identifier = self.control.send("job", function=function, parameters=parameters)
         return {"job_id": identifier, "directory": str(self.runtime.root() / "jobs" / identifier)}
 
     def status(self, job_id):

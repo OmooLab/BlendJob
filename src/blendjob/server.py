@@ -7,11 +7,10 @@ import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from .jobs import BUILTIN_OPERATIONS, validate_job_name
+from .jobs import BUILTIN_OPERATIONS, validate_function_name
 
 
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
@@ -48,14 +47,14 @@ class JobContext:
     def __init__(
         self,
         job_id,
-        job_type,
+        function,
         parameters,
         resources,
         root,
         directory,
     ):
         self.job_id = job_id
-        self.job_type = job_type
+        self.function = function
         self._parameters = parameters
         self.root = Path(root)
         self.directory = Path(directory)
@@ -66,7 +65,7 @@ class JobContext:
         self._cancel_requested = False
         self._status = {
             "job_id": job_id,
-            "job_type": job_type,
+            "function": function,
             "state": "queued",
             "progress": 0.0,
             "message": "Job queued",
@@ -85,7 +84,7 @@ class JobContext:
     ):
         snapshot = {
             "job_id": self.job_id,
-            "job_type": self.job_type,
+            "function": self.function,
             "state": state,
             "progress": min(max(float(progress), 0.0), 1.0),
             "message": str(message),
@@ -152,7 +151,7 @@ class JobContext:
 
 
 class JobServer:
-    """Small FastAPI wrapper with decorator-based job registration."""
+    """Run registered functions in a single worker with shared resources."""
 
     def __init__(
         self,
@@ -197,16 +196,6 @@ class JobServer:
             if name not in self.resources:
                 self.resources[name] = factory(self)
         return self
-
-    def add_resource(self, name, resource):
-        """Register shared state owned for the full Server lifetime."""
-        if not name or "/" in name:
-            raise ValueError(f"Invalid resource name: {name}")
-        with self.lock:
-            if name in self.resources:
-                raise ValueError(f"Resource is already registered: {name}")
-            self.resources[name] = resource
-        return resource
 
     def resource(self, name):
         """Register a Resource factory initialized after Storage Root binding."""
@@ -263,18 +252,16 @@ class JobServer:
             if close is not None:
                 close()
 
-    def job(self, job_type):
-        """Register ``handler(context, parameters)`` for a public job type."""
-        validate_job_name(job_type)
-        if job_type in BUILTIN_OPERATIONS:
-            raise ValueError(f"Job name is reserved by BlendJob: {job_type}")
-        def register(handler):
-            if job_type in self.handlers:
-                raise ValueError(f"Job type is already registered: {job_type}")
-            self.handlers[job_type] = handler
-            return handler
-
-        return register
+    def function(self, handler):
+        """Expose a function by its Python name."""
+        name = handler.__name__
+        validate_function_name(name)
+        if name in BUILTIN_OPERATIONS:
+            raise ValueError(f"Function name is reserved by BlendJob: {name}")
+        if name in self.handlers:
+            raise ValueError(f"Function is already registered: {name}")
+        self.handlers[name] = handler
+        return handler
 
     def snapshot(self, instance_id):
         with self.lock:
@@ -292,12 +279,12 @@ class JobServer:
             }
         return result
 
-    def submit(self, job_type, parameters, *, job_id=None):
+    def submit(self, function, parameters, *, job_id=None):
         if self.root is None or self.jobs_directory is None:
             raise RuntimeError("Bind the Job Server to a Storage Root before submitting")
         job_id = job_id or uuid.uuid4().hex
-        if job_type not in self.handlers:
-            raise KeyError(job_type)
+        if function not in self.handlers:
+            raise KeyError(function)
         if not job_id or Path(job_id).name != job_id or job_id in {".", ".."}:
             raise ValueError(f"Invalid job id: {job_id}")
         with self.lock:
@@ -305,7 +292,7 @@ class JobServer:
                 raise RuntimeError("Job Server is closed")
             if job_id in self.jobs:
                 existing = self.jobs[job_id]
-                if existing.job_type != job_type or existing._parameters != parameters:
+                if existing.function != function or existing._parameters != parameters:
                     raise ValueError(f"Job id already exists with different parameters: {job_id}")
                 return existing
             self.jobs_directory.mkdir(parents=True, exist_ok=True)
@@ -316,7 +303,7 @@ class JobServer:
                 raise ValueError(f"Job directory already exists: {job_id}") from None
             context = JobContext(
                 job_id,
-                job_type,
+                function,
                 parameters,
                 self.resources,
                 self.root,
@@ -324,7 +311,7 @@ class JobServer:
             )
             self.jobs[job_id] = context
             self._prune_jobs()
-            context.log(f"Queued {job_type}")
+            context.log(f"Queued {function}")
             self._log_job(context, "queued")
             self.futures[job_id] = self.executor.submit(self._run, context)
         return context
@@ -375,7 +362,7 @@ class JobServer:
         self._log_job(context, "started")
         try:
             context.check_cancelled()
-            result = self.handlers[context.job_type](
+            result = self.handlers[context.function](
                 context,
                 context._parameters,
             )
@@ -414,7 +401,7 @@ class JobServer:
     def _log_job(self, context, message):
         line = (
             f"{_timestamp()} [job {context.job_id}] "
-            f"[{context.job_type}] {message}"
+            f"[{context.function}] {message}"
         )
         try:
             print(line, flush=True)
@@ -460,109 +447,3 @@ class JobServer:
                 except OSError as error:
                     result["failed"].append({"job": child.name, "error": str(error)})
             return result
-
-    def create_app(self, instance_id, root=None):
-        from fastapi import FastAPI, HTTPException
-
-        if root is not None:
-            self.bind(root)
-        elif self.root is None:
-            raise RuntimeError("Storage Root is required to create the Job Server app")
-
-        @asynccontextmanager
-        async def lifespan(_app):
-            yield
-            self.close()
-
-        app = FastAPI(
-            title=self.name,
-            docs_url=None,
-            redoc_url=None,
-            openapi_url=None,
-            lifespan=lifespan,
-        )
-        app.state.job_server = self
-
-        @app.get("/health")
-        def health():
-            return self.snapshot(instance_id)
-
-        @app.get("/resources")
-        def resources():
-            return self.resource_snapshots()
-
-        @app.get("/resources/{resource_name}")
-        def resource_status(
-            resource_name: str,
-        ):
-            try:
-                return self.resource_snapshot(resource_name)
-            except KeyError:
-                raise HTTPException(status_code=404, detail="Resource was not found")
-
-        @app.post("/resources/{resource_name}/clear")
-        def clear_resource(
-            resource_name: str,
-        ):
-            try:
-                cleared = self.clear_resource(resource_name)
-            except KeyError:
-                raise HTTPException(status_code=404, detail="Resource was not found")
-            except TypeError as error:
-                raise HTTPException(status_code=405, detail=str(error))
-            if not cleared:
-                raise HTTPException(status_code=409, detail="Server is busy")
-            return {"resource": resource_name, "state": "cleared"}
-
-        @app.post("/jobs", status_code=202)
-        def submit_job(payload: dict):
-            job_type = str(payload.get("job_type", ""))
-            parameters = payload.get("parameters")
-            if not job_type or not isinstance(parameters, dict):
-                raise HTTPException(status_code=422, detail="Invalid job request")
-            requested_id = payload.get("job_id")
-            if requested_id is not None and (not isinstance(requested_id, str) or not re.fullmatch(r"[0-9a-f]{32}", requested_id)):
-                raise HTTPException(status_code=422, detail="Invalid job id")
-            try:
-                context = self.submit(job_type, parameters, job_id=payload.get("job_id"))
-            except KeyError:
-                raise HTTPException(status_code=422, detail="Unknown job type")
-            except ValueError as error:
-                raise HTTPException(status_code=409, detail=str(error))
-            return context._snapshot()
-
-        @app.get("/jobs/{job_id}")
-        def job_status(job_id: str):
-            context = self.jobs.get(job_id)
-            if context is None:
-                raise HTTPException(status_code=404, detail="Job was not found")
-            return context._snapshot()
-
-        @app.delete("/jobs/{job_id}", status_code=202)
-        def cancel_job(job_id: str):
-            context = self.cancel(job_id)
-            if context is None:
-                raise HTTPException(status_code=404, detail="Active job was not found")
-            return context._snapshot()
-
-        @app.post("/job-files/{action}")
-        def job_files(action: str, payload: dict):
-            selected = payload.get("jobs") if action == "clear" else None
-            if (action not in {"preview", "clear"}
-                    or (action == "clear" and (not isinstance(selected, list)
-                        or not all(isinstance(p, str) and re.fullmatch(r"[0-9a-f]{32}", p) for p in selected)))):
-                raise HTTPException(status_code=422, detail="Invalid job file request")
-            try:
-                return (self.preview_job_files() if selected is None
-                        else self.clear_job_files(selected))
-            except RuntimeError as error:
-                raise HTTPException(status_code=409, detail=str(error))
-            except (OSError, ValueError) as error:
-                raise HTTPException(status_code=400, detail=str(error))
-
-        @app.post("/shutdown", status_code=202)
-        def shutdown():
-            self.shutdown_event.set()
-            return {"state": "stopping"}
-
-        return app

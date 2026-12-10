@@ -65,8 +65,8 @@ def test_runtime_translation_lifetimes_are_independent(blender, tmp_path, monkey
     runtimes = [JobRuntime(name, server=f'{entrypoint}:server', root=tmp_path, environment={'python': '3.12'})
                 for name in ('first', 'second')]
     for runtime in runtimes:
-        monkeypatch.setattr(runtime, 'operator_classes', lambda: ())
-        for name in ('enable', 'disable'):
+        monkeypatch.setattr(runtime, '_control_classes', lambda: ())
+        for name in ('_ensure_timer', 'disable'):
             monkeypatch.setattr(runtime, name, Mock())
         runtime.register()
         runtime.register()
@@ -89,7 +89,7 @@ def test_sidebar_translates_at_draw_time_without_changing_messages(blender, tmp_
     runtime = JobRuntime('test', server=f'{entrypoint}:server', root=tmp_path, environment={'python': '3.12'})
     job = Job(runtime, "work", {}, _job_id="job")
     runtime.jobs.append(job)
-    monkeypatch.setattr(runtime, 'redraw_ui', Mock())
+    monkeypatch.setattr(runtime, '_redraw_ui', Mock())
     context = SimpleNamespace()
     source = 'Installing Python'
     job.progress = 0.25
@@ -127,10 +127,10 @@ def test_cleanup_translates_templates_before_formatting(blender, tmp_path, trans
     entrypoint.touch()
     runtime = JobRuntime("test", server=f"{entrypoint}:server", root=tmp_path, environment={"python": "3.12"})
     result = {"jobs": ["job"] * 12, "bytes": 3_500_000, "skipped": 1, "failed": ["busy"]}
-    cls = next(cls for cls in runtime.operator_classes() if cls.bl_idname.endswith(".confirm_clear_job_files"))
+    cls = next(cls for cls in runtime._control_classes() if cls.bl_idname.endswith(".confirm_clear_job_files"))
     operator = SimpleNamespace(preview=json.dumps(result), layout=Mock(), report=Mock())
     cls.draw(operator, None)
-    cls.response(operator, None, result)
+    cls._on_success(operator, result)
     assert operator.layout.label.call_args_list[0].kwargs == {
         "text": "删除 12 个任务（3.5 MB）？" if translated else "Delete 12 jobs (3.5 MB)?",
         "translate": False,
@@ -151,7 +151,7 @@ def test_job_progress_reaches_blender_as_template_and_arguments(blender, tmp_pat
     entrypoint = tmp_path / "app.py"
     entrypoint.touch()
     runtime = JobRuntime("test", server=f"{entrypoint}:server", root=tmp_path, environment={"python": "3.12"})
-    monkeypatch.setattr(runtime, "redraw_ui", Mock())
+    monkeypatch.setattr(runtime, "_redraw_ui", Mock())
     context = JobContext("job", "example", {}, {}, tmp_path, tmp_path)
     context.progress(0.5, "Loading {model} {count:02d}", model="MoGe {raw}", count=3)
     status = json.loads(json.dumps(context._snapshot()))

@@ -1,6 +1,6 @@
 # Environment and Storage
 
-BlendJob manages an isolated Python environment for the Server. The Blender process stays lightweight, while task dependencies live in the Runtime configuration.
+Bundle the dependency-free BlendJob wheel with the extension. Local tasks use Blender’s Python. Only server calls require an isolated Python environment.
 
 ## Blender cannot import blendjob
 
@@ -10,10 +10,10 @@ Run this command in the extension root.
 python -m pip download blendjob --only-binary=:all: --no-deps -d wheels
 ```
 
-Open the ZIP. Check that `wheels/` is beside `blender_manifest.toml`. Copy the downloaded filename into the manifest. For example, if the file is `blendjob-0.1.30-py3-none-any.whl`, use this entry.
+Place `wheels/` beside `blender_manifest.toml` at the root of the ZIP. Replace the placeholder below with the exact downloaded filename.
 
 ```toml
-wheels = ["./wheels/blendjob-0.1.30-py3-none-any.whl"]
+wheels = ["./wheels/blendjob-<version>-py3-none-any.whl"]
 ```
 
 Blender loads this wheel when enabling the extension. **Set Up Server** installs the packages used by the server code.
@@ -38,11 +38,11 @@ environment = {
 - `packages`: application dependencies installed on every platform
 - `platform_packages`: dependencies selected for `windows`, `macos`, or `linux`; `default` is used when a platform entry is absent
 
-BlendJob adds FastAPI and Uvicorn for the Job Server. The bundled BlendJob wheel supplies both the Blender Client and Server Runtime, so the application dependency list stays focused on project packages.
+Pass this dictionary as `JobRuntime("example_job", environment=environment)`. Include only your server function dependencies.
 
 ## Install the environment
 
-`runtime.register()` provides an installation Operator:
+With `environment` configured, `runtime.register()` adds the setup operator.
 
 `<namespace>.setup_server` opens setup with a **Use China Mirror** option. The default uses official uv, Python, and PyPI sources; the mirror option uses OmooLab R2 for uv and Python, and Tsinghua PyPI.
 

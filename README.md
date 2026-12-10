@@ -1,67 +1,56 @@
 # BlendJob
 
-[中文文档](https://docs.omoolab.xyz/blendjob/latest/)
+[中文文档](https://docs.omoolab.xyz/blendjob/latest/) · [English documentation](https://docs.omoolab.xyz/blendjob/latest/en/)
 
-BlendJob is a local Job Server runtime for Blender extensions. It runs long tasks in an isolated Python environment and provides a reusable Blender Operator workflow with progress, cancellation, FIFO scheduling, result delivery, and server lifecycle management.
+BlendJob gives Blender extensions a single generator for local work and optional server calls. It manages progress, cancellation and cleanup. Local tasks run on Blender’s main thread using the bundled, dependency-free BlendJob wheel.
 
-It is designed for AI inference, model downloads, media processing, geometry computation, and other work that benefits from running outside Blender's main process.
-
-## How it works
-
-A BlendJob feature has three parts:
-
-1. A Server Handler defines the Python task.
-2. `JobRuntime` configures the Server entrypoint, environment, and storage.
-3. A Blender Operator inherits `runtime.JobOperator`, submits parameters, and applies the result on Blender's main thread.
-
-## Quick example
-
-Register a backend task:
+## Local task
 
 ```python
-# example_job/server/__init__.py
-from blendjob import JobServer
-
-
-server = JobServer("Example Job Server")
-
-
-@server.job("double")
-def double(context, parameters):
-    context.progress(0.5, "Calculating")
-    return {"value": parameters["value"] * 2}
-```
-
-Configure the Blender runtime:
-
-```python
-# example_job/__init__.py
+import bpy
 from blendjob import JobRuntime
 
-runtime = JobRuntime("example_job", environment={"python": "3.12"})
+runtime = JobRuntime("example_job")
+
+
+class CountVertices(runtime.JobOperator, bpy.types.Operator):
+    bl_idname = "example_job.count_vertices"
+    bl_label = "Count Vertices"
+
+    def run(self, context):
+        meshes = [obj.data for obj in context.selected_objects if obj.type == "MESH"]
+        total = 0
+        for index, mesh in enumerate(meshes, 1):
+            total += len(mesh.vertices)
+            yield index / len(meshes), mesh.name
+        return f"Vertices: {total}"
 ```
 
-Define the Blender Operator:
+Call `runtime.register()` and register your Operator with Blender. Keep each local step short so Blender can process events between yields. See [Getting started](docs/getting-started.en.md) for a complete extension with a menu and registration code.
+
+## Add a server step
+
+For libraries that need a separate Python environment, configure `runtime = JobRuntime("example_job", environment={"python": "3.12"})` before defining the Operator. Create `server/__init__.py` next to the extension entry point.
 
 ```python
-# example_job/__init__.py (continued)
-import bpy
+from blendjob import JobServer
 
-class DoubleValue(runtime.JobOperator, bpy.types.Operator):
-    bl_idname = "example_job.double_value"
-    bl_label = "Double Value"
-    job_type = "double"
+server = JobServer("Example")
 
-    value: bpy.props.IntProperty(default=21)
 
-    def request(self, _context):
-        return {"value": self.value}
-
-    def response(self, _context, result):
-        self.report({"INFO"}, f"Result: {result.value['value']}")
+@server.function
+def double(context, parameters):
+    return parameters["value"] * 2
 ```
 
-The [Getting Started guide](https://docs.omoolab.xyz/blendjob/latest/en/getting-started/) provides a complete, ready-to-run Blender extension layout with registration and UI code.
+Replace the final return in `run` with these two lines. BlendJob suspends the same task until the server returns and then resumes it on Blender’s main thread.
+
+```python
+result = yield from self.call("double", {"value": total})
+return f"Double: {result.value}"
+```
+
+Use [server controls](docs/interface.en.md) to expose setup and gate server actions with `runtime.can_submit()`. Local tools remain available before setup.
 
 ## Installation
 
@@ -74,8 +63,6 @@ python -m pip install blendjob
 ```bash
 uv add blendjob
 ```
-
-The package has no dependencies, which keeps the Blender-side runtime lightweight. BlendJob's environment installer automatically installs FastAPI and Uvicorn in the independent server environment. To create a FastAPI app or run the server directly in an existing Python environment, install those dependencies there separately.
 
 For a Blender extension, bundle the BlendJob wheel in `wheels/` and declare it in `blender_manifest.toml`:
 
@@ -90,8 +77,8 @@ Supported runtime targets are Python 3.10+, Windows x64, macOS arm64, and Linux 
 - [Getting Started](https://docs.omoolab.xyz/blendjob/latest/en/getting-started/)
 - [How BlendJob Works](https://docs.omoolab.xyz/blendjob/latest/en/how-it-works/)
 - [Configure the runtime](https://docs.omoolab.xyz/blendjob/latest/en/runtime/)
-- [Operator inputs and results](https://docs.omoolab.xyz/blendjob/latest/en/operators/)
-- [Server and Jobs](https://docs.omoolab.xyz/blendjob/latest/en/server-jobs/)
+- [Writing tasks](https://docs.omoolab.xyz/blendjob/latest/en/operators/)
+- [Server functions](https://docs.omoolab.xyz/blendjob/latest/en/server-jobs/)
 - [AI Workflows](https://docs.omoolab.xyz/blendjob/latest/en/ai-workflows/)
 - [API Reference](https://docs.omoolab.xyz/blendjob/latest/en/api/)
 

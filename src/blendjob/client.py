@@ -45,11 +45,11 @@ class JobClient:
     def health(self):
         return self.request("GET", "/health")
 
-    def submit(self, job_type, parameters, *, job_id=None):
+    def submit(self, function, parameters, *, job_id=None):
         return self.request(
             "POST",
             "/jobs",
-            {"job_type": str(job_type), "parameters": dict(parameters),
+            {"function": str(function), "parameters": dict(parameters),
              **({"job_id": job_id} if job_id is not None else {})},
         )
 
@@ -58,12 +58,6 @@ class JobClient:
 
     def cancel(self, job_id):
         return self.request("DELETE", f"/jobs/{job_id}")
-
-    def resources(self):
-        return self.request("GET", "/resources")
-
-    def resource(self, name):
-        return self.request("GET", f"/resources/{name}")
 
     def clear_resource(self, name):
         return self.request("POST", f"/resources/{name}/clear")

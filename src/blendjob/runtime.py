@@ -8,10 +8,10 @@ from pathlib import Path
 
 from .configuration import ServerConfiguration
 from .process import ProcessServer
-from .operator import JobOperator
+from .operator import Call, JobOperator
 from .operations import Operation, MAINTENANCE_MESSAGES
 from .translations import TRANSLATIONS
-from .jobs import Job, BUILTIN_OPERATIONS, TERMINAL_STATES, validate_job_name
+from .jobs import Job, BUILTIN_OPERATIONS, TERMINAL_STATES, validate_function_name
 from .result import JobResult
 
 
@@ -46,7 +46,7 @@ class JobRuntime:
         self,
         namespace,
         *,
-        environment,
+        environment=None,
         server=None,
         root=None,
         post_setup=None,
@@ -56,21 +56,29 @@ class JobRuntime:
                 or not namespace.isidentifier() or namespace != namespace.lower()):
             raise ValueError("namespace must be a lowercase identifier")
         self.namespace = namespace
-        caller_file = sys._getframe(1).f_globals.get("__file__")
-        caller_root = Path(caller_file).resolve().parent if caller_file else None
-        entrypoint = str(server) if server is not None else "server/__init__.py:server"
-        if ":" not in entrypoint[len(Path(entrypoint).drive):]:
-            entrypoint += ":server"
-        self._config = ServerConfiguration(entrypoint, environment, entrypoint_root=caller_root)
+        self._config = None
+        if environment is None:
+            if server is not None or post_setup is not None:
+                raise ValueError("server and post_setup require an environment")
+        else:
+            caller_file = sys._getframe(1).f_globals.get("__file__")
+            caller_root = Path(caller_file).resolve().parent if caller_file else None
+            entrypoint = str(server) if server is not None else "server/__init__.py:server"
+            if ":" not in entrypoint[len(Path(entrypoint).drive):]:
+                entrypoint += ":server"
+            self._config = ServerConfiguration(entrypoint, environment, entrypoint_root=caller_root)
         self.root_setting = Path.home() / f".{namespace}" if root is None else root
         if post_setup is not None and not callable(post_setup):
             raise TypeError("post_setup must be callable")
         self.post_setup = post_setup
-        self.config = {"progress_width": 15}
+        self.config = {"progress_width": 15, "progress_cursor": True}
         if config is not None:
             self.config.update(config)
         if not 0 < self.config["progress_width"] < float("inf"):
             raise ValueError("progress_width must be positive and finite")
+        if not isinstance(self.config["progress_cursor"], bool):
+            raise ValueError("progress_cursor must be a bool")
+        self._cursor_active = False
         self._translation_key = f"{__package__}.{self.namespace}"
         self.jobs = []
         self._operation = None
@@ -92,51 +100,66 @@ class JobRuntime:
                 row.progress(factor=item.progress, type="BAR", text=item.text)
 
         self._status_bar_draw = draw_status_bar
-        self.server = ProcessServer(self)
+        self.server = ProcessServer(self) if self._config else None
 
         class BoundJobOperator(JobOperator):
-            job_runtime = self
+            _runtime = self
 
         BoundJobOperator.__name__ = "JobOperator"
         self.JobOperator = BoundJobOperator
 
     def inspect_installation(self, root):
         """Inspect a storage directory against this runtime's environment."""
+        if self._config is None:
+            raise RuntimeError("No server environment configured")
         return self._config.inspect_installation(root)
 
     def submit(self, name, parameters=None, *, on_done=None):
         """Accept a task and arrange its complete lifecycle."""
-        validate_job_name(name)
         if self._closing:
             raise RuntimeError("The runtime is shutting down")
         if on_done is not None and not callable(on_done):
             raise TypeError("on_done must be callable")
         if parameters is None:
             parameters = {}
-        steps = parameters if isgenerator(parameters) else None
-        if steps is not None:
-            # Capture the selected target before Blender handles another event.
-            try:
-                progress, message = self._progress(next(steps))
-            except StopIteration as stop:
-                steps = None
-                parameters = stop.value
-        parameters = {} if steps is not None else self._parameters(parameters)
+        job = Job(self, name, {}, on_done)
+        self._queue_call(job, name, parameters)
+        self.jobs.append(job)
+        self._ensure_timer()
+        self._redraw_ui()
+        return job
+
+    def _queue_call(self, job, name, parameters):
+        validate_function_name(name)
         if name in BUILTIN_OPERATIONS:
             raise ValueError(f"Use runtime.{name}() for server operations")
+        parameters = self._parameters(parameters)
         if not self.can_submit():
             raise RuntimeError(f"Cannot submit {name} while runtime is {self.state()}")
-        self.enable()
-        job = Job(self, name, parameters, on_done)
-        self.jobs.append(job)
-        if steps is not None:
-            job.progress, job.message = progress, message
-            job._steps = steps
-            job.state = "running"
-        elif self._operation is None and not self._ticking:
+        job._function = name
+        job.parameters = parameters
+        job.state, job.progress = "queued", 0.0
+        job.message = job._operator.starting_message if job._operator else "Job queued"
+        if self._operation is None and not self._ticking:
             self._start_job(job)
-        self.redraw_ui()
-        return job
+
+    def _run_operator(self, operator, context):
+        if self._closing:
+            raise RuntimeError("The runtime is shutting down")
+        steps = operator.run(context)
+        if not isgenerator(steps):
+            raise TypeError("run(context) must be a generator")
+        job = Job(self, getattr(operator, "bl_idname", type(operator).__name__), {})
+        job._operator = operator
+        job._steps = steps
+        operator._job = job
+        self.jobs.append(job)
+        try:
+            # Bind the selection before another Blender event can run.
+            self._step_job(job, initial=True)
+        except Exception as error:
+            self._finish_job(job, {"state": "failed", "error": str(error)})
+        self._redraw_ui()
 
     def start(self, *, on_done=None):
         return self._begin_operation("start", {}, on_done)
@@ -210,19 +233,21 @@ class JobRuntime:
         operation = Operation(name, parameters, on_done)
         self._operation = operation
         if name in {"stop", "restart", "migrate"}:
-            self.cancel_jobs()
-        self.enable()
-        self.redraw_ui()
+            for job in tuple(self.jobs):
+                if job.uses_server:
+                    job.cancel()
+        self._ensure_timer()
+        self._redraw_ui()
         return operation
 
     def _can_operate(self, name):
-        if self._closing:
+        if self._closing or self.server is None:
             return False
         if self._operation is not None:
             return self._operation.name == "start" and name == "stop"
         state = self.state()
         if name == "clear_storage":
-            return not self.jobs and state in {"IDLE", "OFFLINE", "ERROR"}
+            return not any(job.uses_server for job in self.jobs) and state in {"IDLE", "OFFLINE", "ERROR"}
         if name == "setup":
             return state == "UNAVAILABLE"
         if name == "start":
@@ -231,7 +256,7 @@ class JobRuntime:
 
     def _poll_operation(self):
         operation = self._operation
-        if operation is None or (self.jobs and operation.name != "start"):
+        if operation is None or (operation.name != "start" and any(job.uses_server for job in self.jobs)):
             return
         try:
             if not operation.identifier:
@@ -280,7 +305,7 @@ class JobRuntime:
 
     def _start_job(self, job):
         try:
-            submitted = self.server.submit(job.name, job.parameters)
+            submitted = self.server.submit(job._function, job.parameters)
             job._job_id = submitted["job_id"]
             job._directory = str(submitted["directory"])
         except Exception as error:
@@ -298,15 +323,29 @@ class JobRuntime:
             configured = self.root_setting
         return Path(configured).expanduser().resolve()
 
-    def server_log_path(self):
-        return self.root() / "server.log"
-
-    def operator_classes(self):
+    def _control_classes(self):
         if self._operator_classes is not None:
             return self._operator_classes
         import bpy
 
         runtime = self
+
+        class CancelJob(bpy.types.Operator):
+            bl_idname = f"{runtime.namespace}.cancel_job"
+            bl_label = "Cancel Job"
+
+            job_id: bpy.props.StringProperty(options={"SKIP_SAVE"})
+
+            def execute(self, _context):
+                for job in runtime.jobs:
+                    if job.id == self.job_id:
+                        job.cancel()
+                        break
+                return {"FINISHED"}
+
+        if self.server is None:
+            self._operator_classes = (CancelJob,)
+            return self._operator_classes
 
         class OperationOperator:
             @classmethod
@@ -318,7 +357,7 @@ class JobRuntime:
                 self._timer = None
                 self._window_manager = context.window_manager
                 try:
-                    parameters = self.request(context)
+                    parameters = self._parameters()
                     self._timer = context.window_manager.event_timer_add(0.25, window=context.window)
                     self._operation = getattr(runtime, self.operation)(**parameters, on_done=self._operation_finished)
                     if not context.window_manager.modal_handler_add(self):
@@ -355,7 +394,7 @@ class JobRuntime:
                         self.report({"ERROR"}, self._operation.error)
                         return {"CANCELLED"}
                     if self._operation.state == "succeeded":
-                        message = self.response(context, self._operation.result or {})
+                        message = self._on_success(self._operation.result or {})
                         if message:
                             self.report({"INFO"}, message)
                         return {"FINISHED"}
@@ -363,10 +402,10 @@ class JobRuntime:
                     self.report({"ERROR"}, str(error))
                 return {"CANCELLED"}
 
-            def request(self, _context):
+            def _parameters(self):
                 return {}
 
-            def response(self, context, result):
+            def _on_success(self, result):
                 pass
 
         class SetupServer(OperationOperator, bpy.types.Operator):
@@ -386,7 +425,7 @@ class JobRuntime:
                 self.layout.prop(self, "directory")
                 self.layout.prop(self, "use_mirror")
 
-            def request(self, _context):
+            def _parameters(self):
                 return {"target": self.directory or str(runtime.root()),
                         "mirror": self.use_mirror, "online": bpy.app.online_access}
 
@@ -404,7 +443,7 @@ class JobRuntime:
                 context.window_manager.fileselect_add(self)
                 return {"RUNNING_MODAL"}
 
-            def request(self, _context):
+            def _parameters(self):
                 if not self.directory.strip():
                     raise ValueError("Choose a migration target")
                 selected = Path(self.directory).expanduser().resolve()
@@ -413,8 +452,8 @@ class JobRuntime:
                                if path.name.lower() == name.lower()), selected / name)
                 return {"target": str(target)}
 
-            def response(self, _context, result):
-                warning = (result or {}).get("warning")
+            def _on_success(self, result):
+                warning = result.get("warning")
                 if warning:
                     self.report({"WARNING"}, warning)
                     return
@@ -435,10 +474,10 @@ class JobRuntime:
                 self.layout.label(text=str(self.root), translate=False)
                 self.layout.label(text="All files, including the environment, models and jobs, will be deleted.")
 
-            def request(self, _context):
+            def _parameters(self):
                 return {"root": self.root}
 
-            def response(self, _context, result):
+            def _on_success(self, result):
                 return "Server folder deleted"
 
         class ClearJobFiles(OperationOperator, bpy.types.Operator):
@@ -447,7 +486,7 @@ class JobRuntime:
             bl_options = {"INTERNAL"}
             operation = "preview_files"
 
-            def response(self, _context, result):
+            def _on_success(self, result):
                 if not result["jobs"]:
                     return "No unused job files to clear"
                 # The modal preview finishes here; the dialog owns a separate operator.
@@ -475,13 +514,13 @@ class JobRuntime:
                 self.layout.label(text=message, translate=False)
                 self.layout.label(text="Permanently delete job outputs and logs.")
 
-            def request(self, _context):
+            def _parameters(self):
                 preview = json.loads(self.preview)
                 if not preview.get("jobs") or not preview.get("instance_id"):
                     raise ValueError("Preview and confirm job file cleanup first")
                 return {"jobs": preview["jobs"], "instance_id": preview["instance_id"]}
 
-            def response(self, _context, result):
+            def _on_success(self, result):
                 kept = result["skipped"] + len(result["failed"])
                 message = bpy.app.translations.pgettext_iface(
                     "Deleted {count} jobs ({size} MB); kept {kept}"
@@ -490,19 +529,6 @@ class JobRuntime:
                     self.report({"WARNING"}, message)
                     return
                 return message
-
-        class CancelJob(bpy.types.Operator):
-            bl_idname = f"{runtime.namespace}.cancel_job"
-            bl_label = "Cancel Job"
-
-            job_id: bpy.props.StringProperty(options={"SKIP_SAVE"})
-
-            def execute(self, _context):
-                for job in runtime.jobs:
-                    if job.id == self.job_id:
-                        runtime.cancel_job(job)
-                        break
-                return {"FINISHED"}
 
         class ServerControlOperator(OperationOperator):
             @classmethod
@@ -532,7 +558,7 @@ class JobRuntime:
             bl_label = "Open Server Log"
 
             def execute(self, _context):
-                path = runtime.server_log_path()
+                path = runtime.root() / "server.log"
                 target = path if path.is_file() else path.parent
                 result = bpy.ops.wm.path_open(filepath=str(target))
                 if "FINISHED" not in result:
@@ -559,12 +585,13 @@ class JobRuntime:
             return
         import bpy
 
-        for class_type in self.operator_classes():
+        for class_type in self._control_classes():
             bpy.utils.register_class(class_type)
         bpy.app.translations.register(self._translation_key, TRANSLATIONS)
         bpy.types.STATUSBAR_HT_header.append(self._status_bar_draw)
         self._registered = True
-        self.enable()
+        if self.server is not None:
+            self._ensure_timer()
 
     def unregister(self):
         if not self._registered:
@@ -574,7 +601,7 @@ class JobRuntime:
         self.disable()
         bpy.types.STATUSBAR_HT_header.remove(self._status_bar_draw)
         self._redraw_status_bars()
-        for class_type in reversed(self.operator_classes()):
+        for class_type in reversed(self._control_classes()):
             bpy.utils.unregister_class(class_type)
         bpy.app.translations.unregister(self._translation_key)
         self._registered = False
@@ -585,19 +612,25 @@ class JobRuntime:
             raise TypeError("Job parameters must be a dict")
         return json.loads(json.dumps(value, allow_nan=False))
 
-    def _step_job(self, job):
+    def _step_job(self, job, result=None, *, initial=False):
         operator = job._operator
         try:
-            step = operator._step(job._steps) if operator is not None else next(job._steps)
+            if initial:
+                step = next(job._steps)
+            else:
+                with operator._step_context(operator._context):
+                    step = job._steps.send(result)
         except StopIteration as stop:
             job._steps = None
-            if job.result is not None:
-                self._finish_job(job, job._status)
-            else:
-                job.parameters = self._parameters(stop.value)
-                job.state, job.progress = "queued", 0.0
-                job.message = operator.starting_message if operator is not None else "Job queued"
+            if stop.value is not None and not isinstance(stop.value, str):
+                raise TypeError("run() must return a message or None")
+            operator._message = stop.value
+            self._finish_job(job, {"state": "succeeded"})
             return
+        if isinstance(step, Call):
+            self._queue_call(job, step.name, step.parameters)
+            return
+        job.state = "running"
         job.progress, job.message = self._progress(step)
 
     @staticmethod
@@ -607,7 +640,7 @@ class JobRuntime:
             raise ValueError("Expected (progress between 0 and 1, message)")
         return progress, message
 
-    def _start_response(self, job, status):
+    def _complete_call(self, job, status):
         job.result = JobResult._from_status({
             **status, "directory": status.get("directory") or job._directory,
             "job_id": status.get("job_id") or job._job_id,
@@ -615,10 +648,13 @@ class JobRuntime:
         if job._operator is None:
             self._finish_job(job, status)
             return
-        job._steps = job._operator._apply_result(job.result)
+        # Earlier results can still be inputs to later calls.
+        job._completed_calls.append(job._job_id)
+        job._function = job._job_id = job._directory = ""
+        job._status = {}
         job.state, job.progress = "running", 0.0
         job.phase, job.message_args = None, {}
-        self._step_job(job)
+        self._step_job(job, job.result)
 
     def _finish_job(self, job, status):
         if job.done or job._finishing:
@@ -647,6 +683,8 @@ class JobRuntime:
             job.state, job.error, job.result = "failed", str(error), None
             logging.getLogger(__name__).exception("Job completion failed: %s", job.name)
         finally:
+            for identifier in job._completed_calls:
+                self._release(identifier)
             self._release(job._job_id)
             job._on_done = job._operator = None
             if job in self.jobs:
@@ -660,31 +698,17 @@ class JobRuntime:
         except Exception as error:
             logging.getLogger(__name__).warning("Could not release %s: %s", identifier, error)
 
-    def cancel_job(self, job):
-        if not job.cancellable or job.cancelled:
-            return
-        job.cancelled = True
-        if job._job_id and job._steps is None:
-            try:
-                self.server.cancel(job._job_id)
-            except (OSError, RuntimeError) as error:
-                logging.getLogger(__name__).warning("Could not request cancellation of %s: %s", job.name, error)
-        self.redraw_ui()
-
-    def cancel_jobs(self):
-        for job in tuple(self.jobs):
-            self.cancel_job(job)
-
     def _tick(self, *, poll_server=True):
         if self._ticking or self._closing:
             return
         self._ticking = True
         try:
             remote = []
-            for job in tuple(self.jobs):
+            active = tuple(self.jobs)
+            for job in active:
                 if job.done:
                     continue
-                if job._steps is None:
+                if job._function:
                     remote.append(job)
                     continue
                 try:
@@ -694,11 +718,11 @@ class JobRuntime:
                         self._step_job(job)
                 except Exception as error:
                     self._finish_job(job, {"state": "failed", "error": str(error)})
-            if poll_server and (remote or self._operation or not self.jobs):
+            if self.server is not None and poll_server and (remote or self._operation or not active):
                 self._poll_remote(remote)
         finally:
             self._ticking = False
-            self.redraw_ui()
+            self._redraw_ui()
 
     def _poll_remote(self, jobs):
         try:
@@ -708,7 +732,7 @@ class JobRuntime:
             if self._operation is not None:
                 self._operation.state, self._operation.error = "failed", str(error)
                 self._finish_operation(self._operation)
-            for job in tuple(self.jobs):
+            for job in jobs:
                 self._finish_job(job, {"state": "failed", "error": str(error)})
             return
         if self._operation is not None and self._operation.name == "start":
@@ -729,10 +753,10 @@ class JobRuntime:
                 job._update(status)
                 if state in TERMINAL_STATES:
                     job._status = status
-                    if state == "succeeded" and not job.cancelled and self.jobs[0] is not job:
-                        continue
                     if state == "succeeded" and not job.cancelled:
-                        self._start_response(job, status)
+                        if next(active for active in self.jobs if active.uses_server) is not job:
+                            continue
+                        self._complete_call(job, status)
                     else:
                         self._finish_job(job, status)
                 else:
@@ -759,7 +783,21 @@ class JobRuntime:
             return operation
         return None
 
-    def redraw_ui(self, context=None):
+    def _update_progress_cursor(self, manager, item):
+        """Follow the same task as the status bar without changing the queue."""
+        if item is None or not self.config["progress_cursor"]:
+            if self._cursor_active:
+                manager.progress_end()
+                self._cursor_active = False
+            return
+        if not self._cursor_active:
+            manager.progress_begin(0, 1000)
+            self._cursor_active = True
+        # Blender scales the range to 10000 cursor units and leaves zero blank.
+        percent = max(1, min(100, int(item.progress * 100)))
+        manager.progress_update(percent / 10)
+
+    def _redraw_ui(self, context=None):
         try:
             import bpy
         except ModuleNotFoundError:
@@ -776,6 +814,8 @@ class JobRuntime:
                 continue
         if self._registered:
             item = self._status_bar_item()
+            if not bpy.app.background:
+                self._update_progress_cursor(window_manager, item)
             state = None if item is None else (item, item.progress, item.text)
             if isinstance(item, Job):
                 state += (item.cancelled, item.cancellable)
@@ -805,12 +845,12 @@ class JobRuntime:
         if self._operation is not None:
             return {"setup": "INSTALLING", "migrate": "MIGRATING", "start": "STARTING",
                     "stop": "STOPPING", "restart": "STOPPING"}.get(self._operation.name, "PROCESSING")
-        if not self._config.environment_ready(self.root()):
+        if self._config is None or not self._config.environment_ready(self.root()):
             return "UNAVAILABLE"
         state = self.server.snapshot.get("state", "OFFLINE")
         if state in {"STARTING", "STOPPING", "ERROR"}:
             return state
-        if self.jobs:
+        if any(job.uses_server for job in self.jobs):
             return "PROCESSING"
         return "OFFLINE" if state == "UNAVAILABLE" else state
 
@@ -824,6 +864,8 @@ class JobRuntime:
 
     def draw_server_controls(self, layout, *, setup_operator=None):
         """Draw server status and controls, with an optional add-on setup operator."""
+        if self.server is None:
+            return
         state = self.state()
         if self._operation is not None and self._operation.name in {"setup", "migrate"}:
             layout.progress(factor=self._operation.progress, type="BAR", text=self._operation.text)
@@ -841,7 +883,7 @@ class JobRuntime:
         text, icon = labels[state]
         row = layout.row(align=True)
         row.label(text=text, text_ctxt="BlendJob", icon=icon)
-        operators = {cls.__name__: cls for cls in self.operator_classes()}
+        operators = {cls.__name__: cls for cls in self._control_classes()}
         for name, icon in (("StartServer", "PLAY"), ("RestartServer", "FILE_REFRESH"),
                            ("StopServer", "PAUSE")):
             operator = operators[name]
@@ -857,24 +899,30 @@ class JobRuntime:
             row.operator(setup_operator or operators["SetupServer"].bl_idname, icon="IMPORT")
 
     def resource(self, name):
-        return self.server.resource(name)
+        return self.server.resource(name) if self.server is not None else {}
 
-    def enable(self):
+    def _ensure_timer(self):
         try:
             import bpy
         except ModuleNotFoundError:
             return
         timers = getattr(bpy.app, "timers", None)
-        if timers is None or timers.is_registered(self._poll_timer):
+        if timers is None:
             return
-        timers.register(self._poll_timer, first_interval=1.0, persistent=True)
+        if timers.is_registered(self._poll_timer):
+            if self._ticking or not self.jobs:
+                return
+            timers.unregister(self._poll_timer)
+        timers.register(self._poll_timer, first_interval=0.01, persistent=True)
 
     def disable(self):
         self._closing = True
         try:
-            self.cancel_jobs()
+            for job in tuple(self.jobs):
+                job.cancel()
             # Stop workers before callbacks release input files.
-            self.server.detach()
+            if self.server is not None:
+                self.server.detach()
             if self._operation is not None:
                 self._operation.state = "cancelled"
                 self._finish_operation(self._operation)
@@ -892,6 +940,8 @@ class JobRuntime:
                         timers.unregister(callback)
             self._status_bar_state = None
             self._closing = False
+            if self._cursor_active:
+                self._update_progress_cursor(bpy.context.window_manager, None)
 
     def _poll_server(self):
         now = monotonic()
@@ -899,6 +949,8 @@ class JobRuntime:
         if poll_server:
             self._next_poll = now + 0.25
         self._tick(poll_server=poll_server)
-        if any(job._steps is not None for job in self.jobs):
+        if any(not job._function for job in self.jobs):
             return 0.01
-        return 0.25 if self.jobs or self._operation is not None else 1.0
+        if self.jobs or self._operation is not None:
+            return 0.25
+        return 1.0 if self.server is not None else None

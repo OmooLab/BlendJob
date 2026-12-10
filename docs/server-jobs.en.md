@@ -1,144 +1,44 @@
-# Server and Jobs
+# Server functions
 
-`JobServer` runs in the dedicated Python process. The project registers Handlers with decorators, and each Handler uses `JobContext` for storage, progress, cancellation, and Resources.
-
-## Reporting progress and handling cancellation
-
-Replace the quickstart’s `double` function and its decorator in `server/__init__.py`.
+Create a `JobServer` in `server/__init__.py`. `@server.function` registers the Python function name. Start with a lowercase letter and use lowercase letters, digits and single underscores between words. Names must be unique. Maintenance operation names are reserved.
 
 ```python
-import time
+from blendjob import JobServer
+
+server = JobServer("Example")
 
 
-@server.job("double")
-def double(context, parameters):
-    for step in range(50):
-        context.check_cancelled()
-        time.sleep(0.1)
-        context.progress((step + 1) / 50, "Calculating")
-    return {"value": parameters["value"] * 2}
+@server.function
+def write_squares(context, parameters):
+    count = parameters["count"]
+    if count <= 0:
+        raise ValueError("Count must be positive")
+    output = context.directory / "squares.txt"
+    with output.open("w", encoding="utf-8") as stream:
+        for index in range(count):
+            if index % 1000 == 0:
+                context.check_cancelled()
+                context.progress(index / count, "Writing squares")
+            print(index * index, file=stream)
+    context.log(f"Wrote {count} lines")
+    return {"table": output.name, "count": count}
 ```
 
-Reload the extension to pick up the new server code and click **Double Value**. The status bar advances for five seconds before Blender reports 42. Run it again and click ×. The next `check_cancelled()` ends the calculation.
-
-## JobContext
-
-Handlers commonly use these context members:
-
-| Member | Purpose |
-| --- | --- |
-| `job_id` | Unique ID of the current job |
-| `job_type` | Type of the current job |
-| `root` | Persistent root configured by the Runtime |
-| `directory` | Dedicated directory for the current job |
-| `progress(value, message, **message_args)` | Publish progress from 0.0 to 1.0, a message template, and its parameters |
-| `check_cancelled()` | Respond to cancellation at a safe checkpoint |
-| `resource(name)` | Get a Server Resource |
-| `log(message, level="INFO")` | Write Handler details to the current Job's `job.log` |
-
-BlendJob maintains the `queued`, `running`, `cancelling`, `succeeded`, `failed`, and `cancelled` states from Handler execution.
-
-## Progress and translation
-
-Handlers use English message templates and pass dynamic values as keyword arguments:
+Use this method in a Blender Operator.
 
 ```python
-context.progress(0.1, "Preparing image")
-context.progress(
-    0.5,
-    "Processing image {index}/{total}",
-    index=3,
-    total=6,
-)
-context.progress(1.0, "Processing complete")
+def run(self, context):
+    result = yield from self.call("write_squares", {"count": 10000})
+    bpy.data.texts.load(str(result.file("table")))
+    return f"Loaded {result.value['count']} rows"
 ```
 
-Keep the messages in the add-on's regular Blender translation table in `translations.py`:
+Pass a JSON-serializable dictionary and return JSON data. Send paths as strings and access Blender data on the main thread. The entry point and its imports must load independently in the server process. Declare dependencies in the [environment](environment.md).
 
-```python
-TRANSLATIONS = {
-    "zh_HANS": {
-        ("*", "Preparing image"): "正在准备图像",
-        ("*", "Processing image {index}/{total}"): "正在处理图像 {index}/{total}",
-        ("*", "Processing complete"): "处理完成",
-    },
-}
-```
+## Files and context
 
-`"*"` is Blender's default translation context. Keep the same parameter names in each translation, such as `{index}` and `{total}`.
-
-Merge translation registration into the add-on's existing `register()` and `unregister()` functions:
-
-```python
-import bpy
-
-from .translations import TRANSLATIONS
-
-
-def register():
-    bpy.app.translations.register(__package__, TRANSLATIONS)
-    # Register the add-on's classes and runtime here.
-
-
-def unregister():
-    # Unregister the runtime and classes here.
-    bpy.app.translations.unregister(__package__)
-```
-
-Add-ons with an existing translation table only need to add the entries. `JobRuntime` uses Blender's `pgettext_iface()` to translate the template before filling in parameters at display time, following the current interface language and interface translation setting.
-
-Pass fixed text directly. Keep parameterized templates intact and let the Runtime format them. The first running job appears in the status bar; `runtime.draw_jobs(layout)` displays the full list, and UI progress remains monotonic for one job.
-
-## Respond to cancellation
-
-Check between natural units of long-running work:
-
-```python
-for index, batch in enumerate(batches):
-    context.check_cancelled()
-    process(batch)
-    context.progress((index + 1) / len(batches), "Processing batches")
-```
-
-`check_cancelled()` exits the Handler and moves the job to the cancelled state. Checks between batches, model stages, or files give prompt feedback to the user.
-
-## Return regular values
-
-A Handler can return any value that FastAPI can encode as JSON:
-
-```python
-return {
-    "vertices": 1280,
-    "duration": 1.42,
-}
-```
-
-Read it from `result.value` on the Blender side.
-
-## Return output files
-
-Write outputs into `context.directory` and return relative filenames:
-
-```python
-output = context.directory / "surface.npz"
-save_surface(output, vertices, faces)
-return {"surface": output.name}
-```
-
-Resolve the file in Blender with:
-
-```python
-surface_path = result.file("surface")
-```
-
-This keeps invocation files separate and lets Blender verify that a result belongs to the current job directory before reading it.
-
-## Queue behavior
-
-The Job Server uses a single-worker FIFO queue. Submission immediately returns a job ID and directory. An idle job begins running, and later jobs wait in submission order. Both queued and running jobs can receive cancellation requests.
-
-One Runtime manages multiple interactive invocations, each with independent progress, results, and cancellation. Successful results are applied on the main thread in submission order.
-
-## Failures and logs
-
-An exception from a Handler marks the job as failed and returns its error message to the Runtime. Each `jobs/<job-id>/job.log` stores that Job's lifecycle, `context.log()` details, and complete traceback. `server.log` keeps only the timestamped queue, start, success, cancellation, and failure mainline with Job ID and Job Type, plus output from the Server process itself.
+- `context.directory` is the working directory for this call. `result.file("table")` looks up a relative path in the returned dictionary, checks that the file exists inside the directory and returns a `Path`.
+- `context.root` is the persistent storage root. Working files become eligible for cleanup when the task ends. Copy lasting outputs to their destination within the task.
+- `context.job_id` and `context.function` identify this call. `context.log(...)` writes to its `job.log`.
+- `context.progress(...)` publishes progress. Call `context.check_cancelled()` periodically in long loops to make cancellation responsive.
+- `context.resource(name)` retrieves a [shared resource](resources.md).

@@ -100,57 +100,53 @@ def test_only_uuid_job_directories_are_candidates(server):
     assert (root / "user-files").exists()
 
 
-def test_http_route_validates_requests_and_busy_state(server):
-    from fastapi import HTTPException
-
-    app = server.create_app("test")
-    route = next(route.endpoint for route in app.routes if route.path == "/job-files/{action}")
-    for action, payload in (("clear", {}), ("clear", {"jobs": ["../data"]}),
-                            ("unknown", {})):
-        with pytest.raises(HTTPException) as caught:
-            route(action, payload)
-        assert caught.value.status_code == 422
-    job = create_job(server)
-    assert route("preview", {})["jobs"] == [job.name]
-    server.active_job_id = job.name
-    with pytest.raises(HTTPException) as caught:
-        route("clear", {"jobs": [job.name]})
-    assert caught.value.status_code == 409
-
-
-def test_client_previews_and_clears_files_over_http(server):
-    import socket
+@pytest.fixture
+def client(server):
     import threading
-    import time
 
-    import uvicorn
     from blendjob.client import JobClient
+    from blendjob.runner import LocalServer
 
-    job = create_job(server)
-    unselected = create_job(server, "b" * 32)
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        client = JobClient("127.0.0.1", listener.getsockname()[1])
-        host = uvicorn.Server(uvicorn.Config(server.create_app("test"), log_level="error"))
-        thread = threading.Thread(target=host.run, kwargs={"sockets": [listener]})
+    with LocalServer(("127.0.0.1", 0), server, "test") as host:
+        thread = threading.Thread(target=host.serve_forever, args=(0.01,))
         thread.start()
         try:
-            deadline = time.monotonic() + 5
-            while not host.started and thread.is_alive() and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert host.started
-            preview = client.preview_job_files()
-            assert set(preview["jobs"]) == {job.name, unselected.name}
-            result = client.clear_job_files([job.name])
-            assert result["jobs"] == [job.name]
-            assert result["skipped"] == 0
-            assert not job.exists() and unselected.exists()
-            assert job.name not in server.jobs
-            assert client.clear_job_files([])["jobs"] == []
-            server.active_job_id = unselected.name
-            with pytest.raises(RuntimeError, match="busy"):
-                client.clear_job_files([unselected.name])
+            yield JobClient(*host.server_address)
         finally:
-            host.should_exit = True
+            host.shutdown()
             thread.join(timeout=5)
             assert not thread.is_alive()
+
+
+def test_http_service_health_and_resources(server, client):
+    resource = SimpleNamespace(snapshot=lambda: {"ready": True}, clear=Mock())
+    server.resource("models")(lambda _: resource)
+    health = client.health()
+    assert health["instance_id"] == "test"
+    assert health["resources"] == {"models": {"ready": True}}
+    assert client.clear_resource("models") == {"resource": "models", "state": "cleared"}
+    resource.clear.assert_called_once_with()
+    with pytest.raises(RuntimeError, match="Resource was not found"):
+        client.clear_resource("missing")
+
+
+def test_http_route_validates_requests(client):
+    for action, payload in (("clear", {}), ("clear", {"jobs": ["../data"]}), ("unknown", {})):
+        with pytest.raises(RuntimeError, match="Invalid job file request"):
+            client.request("POST", f"/job-files/{action}", payload)
+
+
+def test_client_previews_and_clears_files_over_http(server, client):
+    job = create_job(server)
+    unselected = create_job(server, "b" * 32)
+    preview = client.preview_job_files()
+    assert set(preview["jobs"]) == {job.name, unselected.name}
+    result = client.clear_job_files([job.name])
+    assert result["jobs"] == [job.name]
+    assert result["skipped"] == 0
+    assert not job.exists() and unselected.exists()
+    assert job.name not in server.jobs
+    assert client.clear_job_files([])["jobs"] == []
+    server.active_job_id = unselected.name
+    with pytest.raises(RuntimeError, match="busy"):
+        client.clear_job_files([unselected.name])

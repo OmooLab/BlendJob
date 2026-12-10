@@ -53,29 +53,11 @@ class EnvironmentTest(unittest.TestCase):
         reordered["packages"].append("pillow==12.1.1")
         self.assertNotEqual(first, self.environment.environment_digest(reordered))
 
-    def test_selects_platform_packages_and_server_packages(self):
+    def test_selects_only_declared_packages(self):
         with patch.object(self.environment.sys, "platform", "win32"):
             packages = self.environment.resolved_packages(self.config())
-        self.assertFalse(
-            any(package.startswith("blendjob") for package in packages)
-        )
-        self.assertIn("fastapi==0.139.2", packages)
-        self.assertIn("uvicorn==0.51.0", packages)
-        self.assertIn("numpy==2.4.2", packages)
-        self.assertIn("platform-windows==1.0", packages)
-        self.assertNotIn("platform-default==1.0", packages)
-
-    def test_blendjob_is_not_installed_into_server_environment(self):
-        normalized = self.environment.normalized_environment(
-            {"python": "3.12"}
-        )
-        self.assertEqual(normalized["packages"], [])
-        self.assertFalse(
-            any(
-                package.startswith("blendjob")
-                for package in self.environment.resolved_packages(normalized)
-            )
-        )
+        self.assertEqual(packages, ["numpy==2.4.2", "platform-windows==1.0"])
+        self.assertEqual(self.environment.resolved_packages({"python": "3.12"}), [])
 
     def test_uses_default_platform_packages(self):
         with patch.object(self.environment.sys, "platform", "linux"):

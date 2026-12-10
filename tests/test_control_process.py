@@ -2,7 +2,6 @@
 import os
 import shutil
 import queue
-import subprocess
 import sys
 import threading
 import time
@@ -99,15 +98,15 @@ def runtime(tmp_path):
     entrypoint.write_text('''from blendjob import JobServer
 import time
 server = JobServer("Process test")
-@server.job("echo")
+@server.function
 def echo(context, parameters):
     return parameters
-@server.job("wait")
+@server.function
 def wait(context, parameters):
     while True:
         context.check_cancelled()
         time.sleep(0.01)
-@server.job("cold")
+@server.function
 def cold(context, parameters):
     import ctypes, sys
     count = context.root / "cold-count.txt"
@@ -117,10 +116,10 @@ def cold(context, parameters):
     else:
         ctypes.PyDLL(None).sleep(3)
     return parameters
-@server.job("fail")
+@server.function
 def fail(context, parameters):
     raise ValueError("Expected job failure")
-@server.job("ignore_cancel")
+@server.function
 def ignore_cancel(context, parameters):
     context.progress(0.1, "Ignoring cancellation")
     while True:
@@ -129,16 +128,6 @@ def ignore_cancel(context, parameters):
     root = tmp_path / "storage"
     environment = root / ".venv"
     venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt").create(environment)
-    site = environment / ("Lib/site-packages" if os.name == "nt" else f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages")
-    dependencies = [path for path in sys.path if Path(path).name == "site-packages"]
-    (site / "test-dependencies.pth").write_text("\n".join(dependencies) + "\n", encoding="utf-8")
-    from blendjob.environment import environment_python
-    probe = subprocess.run(
-        [str(environment_python(root)), "-I", "-c",
-         "import sys; print(sys.path); import fastapi, uvicorn"],
-        capture_output=True, text=True,
-    )
-    assert probe.returncode == 0, probe.stdout + probe.stderr
     runtime = JobRuntime("process_test", server=f"{entrypoint}:server", root=root, environment={"python": f"{sys.version_info.major}.{sys.version_info.minor}"})
     write_json(root / "manifest.json", {"environment_hash": runtime._config.environment_hash})
     with (

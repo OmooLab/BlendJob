@@ -190,7 +190,7 @@ class ServerController:
         self.auto_start = True
         return self.start()
 
-    def run_job(self, job_type, parameters, *, job_id=None, progress=None, cancel_check=None):
+    def run_job(self, function, parameters, *, job_id=None, progress=None, cancel_check=None):
         """Run one job with a known identity and bounded cancellation."""
         client = self.ensure(cancel_check=cancel_check).client
         job_id = job_id or uuid.uuid4().hex
@@ -203,7 +203,7 @@ class ServerController:
             deadline = time.monotonic() + 60
             while True:
                 try:
-                    client.submit(job_type, parameters, job_id=job_id)
+                    client.submit(function, parameters, job_id=job_id)
                     break
                 except JobTransportError:
                     if time.monotonic() >= deadline or (cancel_check and cancel_check()):

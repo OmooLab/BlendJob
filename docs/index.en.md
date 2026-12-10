@@ -1,57 +1,22 @@
-# BlendJob Developer Guide
+# BlendJob
 
-BlendJob helps Blender extensions run long Python tasks in a dedicated process. You can keep using Blender Operators for UI and scene interaction while an isolated Python environment hosts AI, media, and scientific-computing dependencies.
+BlendJob runs a Blender extension task as one generator. Each `yield` gives control back to Blender. BlendJob takes care of progress, cancellation and cleanup. Configure a server only for steps that need a separate Python environment.
 
-## What you write
+```python
+class CountVertices(runtime.JobOperator, bpy.types.Operator):
+    bl_idname = "example_job.count_vertices"
+    bl_label = "Count Vertices"
 
-A BlendJob feature usually contains two pieces of application code:
-
-- A Blender Operator that collects parameters and applies results on Blender's main thread
-- A Server Handler that performs computation, reports progress, and writes outputs
-
-`JobRuntime` connects them and manages environment installation, the local server, FIFO scheduling, job progress, cancellation, logs, and job directories.
-
-```mermaid
-flowchart LR
-    UI["Blender Operator"] -->|"JSON parameters"| Runtime["JobRuntime"]
-    Runtime --> Server["Local Job Server"]
-    Server --> Handler["Server Handler"]
-    Handler -->|"Progress and result"| Runtime
-    Runtime -->|"Main-thread response"| UI
+    def run(self, context):
+        meshes = [obj.data for obj in context.selected_objects if obj.type == "MESH"]
+        total = 0
+        for index, mesh in enumerate(meshes, 1):
+            total += len(mesh.vertices)
+            yield index / len(meshes), mesh.name
+        return f"Vertices: {total}"
 ```
 
-## Start here
-
-For your first integration, read these guides in order:
-
-1. [Getting Started](getting-started.md): copy a minimal extension, install its environment, and run the first job.
-2. [How BlendJob Works](how-it-works.md): understand processes, environments, queues, and data flow.
-3. [Operator Parameters and Return Values](operators.md): connect real application parameters and results to an Operator.
-4. [Server and Jobs](server-jobs.md): register handlers, report progress and handle cancellation.
-5. [Panels and Server Controls](interface.md): register a panel, display progress and manage the server.
-6. [Submit jobs directly](submission.md): submit batches and [handle errors](errors.md) in callbacks.
-
-Continue with the topic guides when you need more:
-
-- [Environment and Storage](environment.md): declare Python packages, platform packages, install sources, and data locations.
-- [Server Resources](resources.md): reuse models, sessions, caches, and other long-lived objects.
-- [AI Workflows](ai-workflows.md): organize model downloads, initialization, inference, and Blender result import.
-- [API Reference](api.md): look up public classes and methods.
-
-## Core objects
-
-| Object | Process | Responsibility |
-| --- | --- | --- |
-| `JobRuntime` | Blender | Configure and manage the environment, server, Operators, and UI state |
-| `JobOperator` | Blender | Turn an application Operator into an asynchronous modal job |
-| `JobServer` | Server | Register Handlers and Resources and execute jobs in order |
-| `JobContext` | Server Handler | Provide progress, cancellation, job storage, and Resources |
-| `JobResult` | Blender | Provide a successful value and safe access to output files |
-
-## Choose your next step
-
-- Run backend Python from a button: copy the layout in [Getting Started](getting-started.md).
-- Connect an existing Blender Operator: read [Operator Parameters and Return Values](operators.md).
-- Use NumPy, ONNX Runtime, or PyTorch: read [Environment and Storage](environment.md).
-- Download and reuse models: read [AI Workflows](ai-workflows.md).
-- Expose model state or release GPU memory: read [Server Resources](resources.md).
+- [Getting started](getting-started.md) walks through an installable local example and adds one server call.
+- [Writing tasks](operators.md) covers inputs, progress, return values and interaction. [How it works](how-it-works.md) explains where each step runs.
+- [Server functions](server-jobs.md) covers parameters and output files. [AI workflows](ai-workflows.md) explains how to reuse models.
+- [API reference](api.md) lists the public entry points by use case.
