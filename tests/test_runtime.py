@@ -60,11 +60,35 @@ class JobRuntimeEnvironmentTest(unittest.TestCase):
             python = environment_python(target)
             python.parent.mkdir(parents=True)
             python.touch()
-            write_json(target / "manifest.json", {"environment_hash": runtime._config.environment_hash})
+            write_json(target / "manifest.json", runtime._config.environment)
             self.assertTrue(runtime.inspect_installation(target)["environment_ready"])
             self.assertEqual(runtime.state(), "UNAVAILABLE")
 
+    def test_reuse_requires_matching_python_and_current_platform_packages(self):
+        from blendjob.environment import environment_python
+        from blendjob.storage import write_json
 
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entrypoint = root / "app.py"
+            entrypoint.touch()
+            runtime = JobRuntime("example", server=str(entrypoint), root=root, environment={
+                "python": "3.12", "packages": ["numpy==2"],
+                "platform_packages": {"default": ["engine==1"]},
+            })
+            python = environment_python(root)
+            python.parent.mkdir(parents=True)
+            python.touch()
+            for version, packages, ready in [
+                ("3.12", ["extra==1", "engine==1", "numpy==2"], True),
+                ("3.11", ["engine==1", "numpy==2"], False),
+                ("3.12", ["engine==1", "numpy==1"], False),
+                ("3.12", ["numpy==2"], False),
+                ("3.12", [None, {}], False),
+            ]:
+                with self.subTest(version=version, packages=packages):
+                    write_json(root / "manifest.json", {"python": version, "packages": packages})
+                    self.assertEqual(runtime.inspect_installation(root)["environment_ready"], ready)
 
     def test_job_runtime_is_the_public_runtime_class(self):
         self.assertIs(blendjob.JobRuntime, JobRuntime)

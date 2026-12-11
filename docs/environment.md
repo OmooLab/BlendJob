@@ -52,7 +52,7 @@ Blender Preferences 中的 Online Access 需要处于允许状态。用户在安
 
 ## 配置变化
 
-Runtime 会规范化 Environment 声明并计算稳定 Hash。成功安装后，Manifest 保存这个 Hash。当 Python、通用 packages 或平台 packages 改变时，`runtime.state()` 在普通运行时返回 `UNAVAILABLE`，UI 可以再次显示安装按钮。
+只要 Python 可执行文件存在、清单中的 Python 版本一致，且清单包含当前平台要求的全部依赖及对应版本，Runtime 就会复用已有环境。减少依赖无需重新安装。缺少必需包或版本不匹配时，需要重新执行安装。
 
 ## Storage Root
 
@@ -86,7 +86,7 @@ BlendJob 使用以下目录：
 
 - `.venv/`：Server 的独立 Python Environment
 - `environment.json`：本次期望安装的声明
-- `manifest.json`：已安装 Environment 的版本与 Hash
+- `manifest.json` 记录 Python 版本和已安装的依赖清单。
 - `jobs/<job-id>/`：每个 Job 的工作与输出目录；`job.log` 保存任务细节与完整 traceback
 - `install.log`：Environment 安装输出
 - `server.log`：带 Job ID 的任务生命周期主线与 Server 自身输出

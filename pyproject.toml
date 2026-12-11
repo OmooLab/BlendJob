@@ -1,6 +1,6 @@
 [project]
 name = "blendjob"
-version = "0.2.0"
+version = "0.2.1"
 description = "Run local Blender tasks and optional background server calls with shared progress and cancellation"
 readme = "README.md"
 requires-python = ">=3.10"

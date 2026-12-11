@@ -1,5 +1,4 @@
 """Normalize, inspect and validate Python environments."""
-import hashlib
 import json
 import os
 import platform
@@ -31,15 +30,6 @@ def normalized_environment(environment):
         "packages": [str(value) for value in packages],
         "platform_packages": normalized_platforms,
     }
-
-
-def environment_digest(environment):
-    payload = json.dumps(
-        normalized_environment(environment),
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def platform_name():

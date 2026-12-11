@@ -52,7 +52,7 @@ Online Access must be allowed in Blender Preferences. Users select the download 
 
 ## Configuration changes
 
-The Runtime normalizes the environment declaration and calculates a stable hash. After installation, the manifest stores that hash. When Python, common packages, or platform packages change, `runtime.state()` returns `UNAVAILABLE` during ordinary operation, allowing the UI to offer installation again.
+The Runtime reuses an existing environment when the Python executable exists, the recorded Python version matches, and the manifest includes every package and version required on the current platform. Extra packages are allowed. Missing packages or version changes require setup again.
 
 ## Storage Root
 
@@ -86,7 +86,7 @@ BlendJob uses this layout:
 
 - `.venv/`: isolated Python environment for the Server
 - `environment.json`: requested installation declaration
-- `manifest.json`: installed environment version and hash
+- `manifest.json` records the Python version and installed package requirements.
 - `jobs/<job-id>/`: work and output directory for each job; `job.log` stores task details and the complete traceback
 - `install.log`: environment installation output
 - `server.log`: Job lifecycle mainline with Job IDs and output from the Server itself

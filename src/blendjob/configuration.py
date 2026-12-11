@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from .entrypoint import normalized_entrypoint
-from .environment import environment_digest, normalized_environment, environment_python
+from .environment import environment_python, normalized_environment, resolved_packages
 from .storage import read_json
 
 
@@ -14,11 +14,19 @@ class ServerConfiguration:
     def __init__(self, server_entrypoint, environment, *, entrypoint_root=None):
         self.server_entrypoint = normalized_entrypoint(server_entrypoint, root=entrypoint_root)
         self.environment = normalized_environment(environment)
-        self.environment_hash = environment_digest(self.environment)
+        self.required_packages = set(resolved_packages(self.environment))
 
     def environment_ready(self, root):
-        return (environment_python(root).is_file()
-                and read_json(Path(root) / "manifest.json").get("environment_hash") == self.environment_hash)
+        if not environment_python(root).is_file():
+            return False
+        manifest = read_json(Path(root) / "manifest.json")
+        packages = manifest.get("packages")
+        return (
+            manifest.get("python") == self.environment["python"]
+            and isinstance(packages, list)
+            and all(isinstance(package, str) for package in packages)
+            and self.required_packages.issubset(packages)
+        )
 
     def inspect_installation(self, root):
         root = Path(root)

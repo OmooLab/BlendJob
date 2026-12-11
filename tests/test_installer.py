@@ -81,7 +81,7 @@ class EnvironmentInstallationTest(unittest.TestCase):
             install_packages.assert_not_called()
             assert json.loads((root / "manifest.json").read_text("utf-8"))["packages"] == []
 
-    def test_install_writes_manifest_from_environment_hash(self):
+    def test_install_records_python_and_packages(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             uv = root / "tools" / "uv"
@@ -103,10 +103,7 @@ class EnvironmentInstallationTest(unittest.TestCase):
 
             manifest = json.loads((root / "manifest.json").read_text("utf-8"))
             final_status = json.loads(status.read_text("utf-8"))
-            self.assertEqual(
-                manifest["environment_hash"],
-                self.installer.environment_digest(self.config()),
-            )
+            self.assertEqual(manifest["python"], self.config()["python"])
             self.assertIn("numpy==2.4.2", manifest["packages"])
             self.assertFalse(
                 any(package.startswith("blendjob") for package in manifest["packages"])

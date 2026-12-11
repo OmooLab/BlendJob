@@ -129,7 +129,7 @@ def ignore_cancel(context, parameters):
     environment = root / ".venv"
     venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt").create(environment)
     runtime = JobRuntime("process_test", server=f"{entrypoint}:server", root=root, environment={"python": f"{sys.version_info.major}.{sys.version_info.minor}"})
-    write_json(root / "manifest.json", {"environment_hash": runtime._config.environment_hash})
+    write_json(root / "manifest.json", runtime._config.environment)
     with (
         patch.object(threading.Thread, "start", side_effect=AssertionError("Parent thread")),
         patch.object(queue, "Queue", side_effect=AssertionError("Parent queue")),

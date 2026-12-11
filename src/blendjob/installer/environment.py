@@ -16,7 +16,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from ..environment import normalized_environment, environment_digest, resolved_packages, environment_python
+from ..environment import normalized_environment, resolved_packages, environment_python
 
 UV_VERSION = "0.12.11"
 INSTALL_PHASES = 3
@@ -423,7 +423,6 @@ def install(root, environment, status, source="official"):
     root.mkdir(parents=True, exist_ok=True)
     venv = root / ".venv"
     manifest = root / "manifest.json"
-    expected_digest = environment_digest(environment)
     write_status(status, 0.0, "Starting installation")
     uv = install_uv(root, status, mirror=mirror)
     manifest.unlink(missing_ok=True)
@@ -446,7 +445,6 @@ def install(root, environment, status, source="official"):
     manifest.write_text(
         json.dumps(
             {
-                "environment_hash": expected_digest,
                 "python": environment["python"],
                 "packages": packages,
             },

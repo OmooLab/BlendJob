@@ -42,17 +42,6 @@ class EnvironmentTest(unittest.TestCase):
                 {"python": "3.12", "packages": "numpy"}
             )
 
-    def test_environment_digest_tracks_configuration(self):
-        first = self.environment.environment_digest(self.config())
-        reordered = {
-            "platform_packages": self.config()["platform_packages"],
-            "packages": ["numpy==2.4.2"],
-            "python": "3.12",
-        }
-        self.assertEqual(first, self.environment.environment_digest(reordered))
-        reordered["packages"].append("pillow==12.1.1")
-        self.assertNotEqual(first, self.environment.environment_digest(reordered))
-
     def test_selects_only_declared_packages(self):
         with patch.object(self.environment.sys, "platform", "win32"):
             packages = self.environment.resolved_packages(self.config())

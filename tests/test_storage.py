@@ -190,7 +190,7 @@ class StorageMigrationTest(unittest.TestCase):
 
     def test_offline_setup_reuses_environment_and_saves_after_validation(self):
         self.target.mkdir(parents=True)
-        storage.write_json(self.target / "manifest.json", {"environment_hash": self.config.environment_hash})
+        storage.write_json(self.target / "manifest.json", self.config.environment)
         from blendjob.environment import environment_python
         python = environment_python(self.target)
         python.parent.mkdir(parents=True)
